@@ -162,6 +162,7 @@ final class KeyboardViewController: UIInputViewController {
         mountSurface()
         fullKeyboard?.prepareForField()
         isShown = true
+        if let kept = KeyboardKeptRecording.pending { viewModel.showDictationBlock(.retry(message: kept.message)) }
         Self.onScreen.appeared(keyboardID, in: currentDocument)
         updateBackdrop()
         beginTypingLogSession(trigger: "appear")
@@ -272,7 +273,7 @@ final class KeyboardViewController: UIInputViewController {
         Self.onScreen.disappeared(keyboardID)
         launchWork.forEach { $0.cancel() }
         launchWork = []
-        viewModel.dismissDictationBlock()
+        viewModel.hideDictationBlock()
         fullKeyboard?.engine.commitHangulComposition()
         fullKeyboard?.tearDownKeyHaptics()
         barCoreHaptics?.tearDown()
@@ -719,6 +720,8 @@ final class KeyboardViewController: UIInputViewController {
         viewModel.onDictateTap = { [weak self] in self?.startWarmDictation() }
         viewModel.onHexKeyPress = { [weak self] at in self?.hexKeyPressed(at: at) }
         viewModel.onHexKeyAbandon = { [weak self] in self?.localDictation.discard() }
+        viewModel.onRetryDictation = { [weak self] in self?.localDictation.retryKeptRecording() }
+        localDictation.onKeptRecording = { [weak self] message in self?.viewModel.showDictationBlock(.retry(message: message)) }
         viewModel.onKeyFeedback = { [weak self] in
             UIDevice.current.playInputClick()
             guard let self, self.allowsKeyHaptics else { return }

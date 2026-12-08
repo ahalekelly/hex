@@ -521,12 +521,25 @@ final class KeyboardLocalDictation {
     /// `pressedAt` is the Hex key's touch-down (wall clock), where the start's timeline begins.
     /// A capture armed at touch-down becomes this dictation.
     func start(in host: UIView, microphone: MicrophoneChoice, pressedAt: TimeInterval? = nil) {
+        KeyboardKeptRecording.discard()
         if case .armed = session {
             keepArmed()
             return
         }
         guard !isActive else { return }
         begin(in: host, microphone: microphone, pressedAt: pressedAt, armed: false)
+    }
+
+    /// A failed transcription's recording is kept for Retry (`KeyboardKeptRecording`): says what
+    /// failed, for the keyboard to offer Retry beside it.
+    var onKeptRecording: ((String) -> Void)?
+
+    /// Retry: sends the kept recording again, into the field the keyboard is in now.
+    func retryKeptRecording() {
+        guard #available(iOS 26.0, *), !isActive, let kept = KeyboardKeptRecording.take() else { return }
+        KeyboardProbeLog.shared.write("retrying a kept recording: \(String(format: "%.1f", kept.seconds)) s")
+        let preferences = DictationPipeline.Preferences.current(style: KeyboardBridge().style, corrections: corrections())
+        transcribe(Job(id: UUID().uuidString, document: currentDocument(), preferences: preferences), url: kept.url, seconds: kept.seconds)
     }
 
     /// Touch-down on the Hex key or Dictate: capture starts now, unseen, so the microphone
@@ -1137,9 +1150,15 @@ final class KeyboardLocalDictation {
             setSession(.idle)
             return
         }
+        transcribe(job, url: file.url, seconds: seconds)
+    }
+
+    /// Transcribes `job`'s recording and finishes the job with its text, or fails it.
+    @available(iOS 26.0, *)
+    private func transcribe(_ job: Job, url: URL, seconds: TimeInterval) {
+        let jobID = job.id
         let transcribingStartedAt = Date().timeIntervalSince1970
         setSession(.transcribing(job: job, startedAt: transcribingStartedAt, task: nil))
-        let url = file.url
         job.recording = (url.lastPathComponent, seconds)
         if job.interrupted {
             job.stoppedAfter = seconds
@@ -1208,8 +1227,12 @@ final class KeyboardLocalDictation {
                     )
                 ))
             } catch {
-                // Given up on with the keyboard gone, its recording waits for the next keyboard.
-                if !(job.interrupted && Task.isCancelled) {
+                let message = UserFacingError.message(for: error, context: .transcription)
+                let kept = !job.interrupted && !Task.isCancelled && OpenAITranscription.isWorthRetrying(error)
+                if kept {
+                    KeyboardKeptRecording.keep(url, seconds: seconds, message: message)
+                } else if !(job.interrupted && Task.isCancelled) {
+                    // Given up on with the keyboard gone, its recording waits for the next keyboard.
                     try? FileManager.default.removeItem(at: url)
                     KeyboardInterruptedRecording.clear(jobID: job.id)
                 }
@@ -1218,10 +1241,8 @@ final class KeyboardLocalDictation {
                 if EmptyCapture.endsQuietly(error) {
                     self.endQuietly("no speech")
                 } else {
-                    self.fail(
-                        UserFacingError.message(for: error, context: .transcription),
-                        detail: "Transcription failed: \(Self.describe(error))"
-                    )
+                    self.fail(message, detail: "Transcription failed: \(Self.describe(error))")
+                    if kept { self.onKeptRecording?(message) }
                 }
             }
         }
