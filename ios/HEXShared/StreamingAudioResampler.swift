@@ -3,6 +3,7 @@ import AudioToolbox
 import AVFAudio
 import Darwin
 import Foundation
+import os
 
 nonisolated enum StreamingAudioResamplerError: Error, LocalizedError, Equatable {
     case invalidFormat
@@ -548,6 +549,8 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
     static let maxDataBytes = Int64(UInt32.max - 36) & ~1
     private static let writerQueue = DispatchQueue(label: "anomaly.hex.keyboard.pcm-writer", qos: .userInitiated)
 
+    private static let opusLog = Logger(subsystem: "anomaly.hex.mobile.keyboard", category: "opus")
+
     let url: URL
     let inputSampleRate: Double
     let outputSampleRate = KeyboardPCMFile.targetSampleRate
@@ -583,7 +586,11 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
         self.resampler = createdResampler
         self.fd = opened
         self.persistentScratchBytes = createdResampler.persistentScratchBytes
-        self.opus = try? OggOpusEncoder()
+        do {
+            self.opus = try OggOpusEncoder()
+        } catch {
+            Self.opusLog.error("Opus encoder didn't start, uploading from the WAV: \(error, privacy: .public)")
+        }
     }
 
     deinit {
@@ -634,8 +641,16 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
             } else {
                 resampler.reset()
             }
+            var ogg: Data?
+            if failure == nil {
+                do {
+                    ogg = try opus?.finish()
+                } catch {
+                    Self.opusLog.error("Opus encoder didn't finish, uploading from the WAV: \(error, privacy: .public)")
+                }
+            }
+            RecordingUploads.store(ogg, for: url)
             if let failure { throw failure }
-            if let ogg = try? opus?.finish() { RecordingUploads.store(ogg, for: url) }
             return frames
         }
     }
@@ -669,7 +684,12 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
         try Self.writeBytes(fd: fd, base: UnsafeRawPointer(srcBase), count: byteCount)
         writtenBytes += Int64(byteCount)
         frames += AVAudioFramePosition(samples.count)
-        do { try opus?.append(pcm16: samples) } catch { opus = nil }
+        do {
+            try opus?.append(pcm16: samples)
+        } catch {
+            Self.opusLog.error("Opus encoding failed, uploading from the WAV: \(error, privacy: .public)")
+            opus = nil
+        }
     }
 
     private static func writeWAVHeader(
