@@ -12,7 +12,7 @@ struct CloudTranscriptionCard: View {
         SettingsCard {
             SettingsAdaptiveRow(
                 title: String(localized: "Transcription"),
-                detail: String(localized: "Hex sends each recording to \(provider.name), with your own key.")
+                detail: String(localized: "With your own key, kept in this iPhone's keychain.")
             ) {
                 SettingsSegments(items: CloudProvider.allCases, selected: provider, label: \.name) { picked in
                     provider = picked
@@ -44,6 +44,7 @@ struct CloudTranscriptionCard: View {
             }
         }
         .task {
+            guard !OnboardingFixture.isSnapshot else { return }
             do {
                 models = try await OpenRouterTranscription.models()
             } catch {

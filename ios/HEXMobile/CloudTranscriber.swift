@@ -13,7 +13,7 @@ actor CloudTranscriber: LocalTranscribing {
 
     var languageIdentifier: String { language }
 
-    nonisolated var notReadyReason: (any Error)? { CloudTranscription.missingKey() }
+    nonisolated var notReadyReason: (any Error)? { CloudTranscription.keyProblem() }
 
     func prepare(progressHandler: @escaping @Sendable (ModelPreparationProgress) -> Void) async throws {}
 

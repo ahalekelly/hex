@@ -1342,8 +1342,8 @@ final class KeyboardViewController: UIInputViewController {
         localDictationAvailable = available
         viewModel.onLocalDictateTap = available ? { [weak self] in
             guard let self else { return }
-            if case .missingKey(let provider) = CloudTranscription.missingKey() {
-                return self.viewModel.showDictationBlock(.needsKey(provider: provider.name))
+            if let problem = CloudTranscription.keyProblem() {
+                return self.viewModel.showDictationBlock(.needsKey(problem))
             }
             // Where the keyboard's memory is tight, the typing model makes room for dictation.
             KeyboardNeuralLM.shared.yieldForDictation()
@@ -1437,7 +1437,7 @@ final class KeyboardViewController: UIInputViewController {
         hexKeyPressedAt = time
         guard viewModel.route == .inKeyboard,
               viewModel.stagePhase == .idle || viewModel.stagePhase == .failed,
-              CloudTranscription.missingKey() == nil else { return }
+              CloudTranscription.keyProblem() == nil else { return }
         KeyboardNeuralLM.shared.yieldForDictation()
         localDictation.arm(in: view, microphone: bridge.microphone, pressedAt: time)
     }

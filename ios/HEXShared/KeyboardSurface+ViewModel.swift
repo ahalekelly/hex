@@ -62,8 +62,9 @@ nonisolated enum KeyboardDictationBlock: Equatable, Sendable {
     /// A transcription failed for a reason that may pass, and its recording is kept
     /// (`KeyboardKeptRecording`): what failed, with Retry instead of Open Hex.
     case retry(message: String)
-    /// The cloud provider picked in Hex has no key: Open Hex opens Settings › Dictation.
-    case needsKey(provider: String)
+    /// The cloud provider picked in Hex has no key, or the keychain couldn't read it: Open Hex
+    /// opens Settings › Dictation.
+    case needsKey(CloudTranscriptionFailure)
 
     var line: String {
         switch self {
@@ -77,8 +78,10 @@ nonisolated enum KeyboardDictationBlock: Equatable, Sendable {
             String(localized: "Finish setting up Hex to dictate")
         case .retry(let message):
             message
-        case .needsKey(let provider):
-            String(localized: "Add your \(provider) key in Hex to dictate")
+        case .needsKey(.missingKey(let provider)):
+            String(localized: "Add your \(provider.name) key in Hex to dictate")
+        case .needsKey(let problem):
+            UserFacingError.message(for: problem, context: .transcription)
         }
     }
 

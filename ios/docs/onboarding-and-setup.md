@@ -9,16 +9,16 @@ opens Hex, and the cold-start handoff. The keyboard itself is in
 ## First run (`HEXMobile/Onboarding.swift`)
 
 The desktop's pages and
-order. **Setting up Hex** starts the speech model downloading (the engine
-`transcriberFactory` picks; a launch that found Parakeet ended mid-load
-stays failed until Try again) and moves on after a beat. **With Hex**, a
+order. **Setting up Hex** picks the transcription service and takes its
+key (Settings › Dictation's card), and Continue waits for a key; without
+one, onboarding returns to this page from any other. **With Hex**, a
 short demo, moves on by itself. **Let Hex hear you** has two rows, the
 microphone (its pill and the page's Continue say Continue before iOS's
 prompt, never Allow, per App Review 5.1.1(iv)) and the Hex keyboard with
 Full Access (Open Settings, Hex's page); a done row shows only its check,
 and the page moves on once both are done. Continue never needs the
-microphone. **Almost ready** shows only while the model downloads, with
-Continue without a model after a failure or 30 s without progress.
+microphone. **Almost ready**, upstream's model wait, never shows: with a
+key, Hex is ready.
 **Your turn** keeps the keyboard up (in a wide window its field spans the
 keyboard's width) and counts once a dictation arrives or
 three words are typed with Full Access; an empty dictation says Hex heard
