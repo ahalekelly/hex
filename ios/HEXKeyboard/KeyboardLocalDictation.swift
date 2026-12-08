@@ -529,6 +529,19 @@ final class KeyboardLocalDictation {
         begin(in: host, microphone: microphone, pressedAt: pressedAt, armed: false)
     }
 
+    /// Touch-down on the Hex key or Dictate: capture starts now, unseen, so the microphone
+    /// opens while the touch becomes a tap or a hold (`start` keeps it) or a slide or a
+    /// cancelled touch (`discard` drops it, with nothing transcribed).
+    func arm(in host: UIView, microphone: MicrophoneChoice, pressedAt: TimeInterval) {
+        // Without the microphone, the tap's own start says so.
+        guard !isActive, Self.microphoneAllowed else { return }
+        guard let jobID = begin(in: host, microphone: microphone, pressedAt: pressedAt, armed: true) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.armedTimeout) { [weak self] in
+            guard let self, case .armed(let armed) = self.session, armed.job.id == jobID else { return }
+            self.discard(reason: "never kept")
+        }
+    }
+
     /// The touch became a slide (the style menu) or was cancelled: the touch-down capture
     /// stops, its audio is deleted, and nothing is transcribed.
     func discard(reason: String = "slide or cancelled touch") {

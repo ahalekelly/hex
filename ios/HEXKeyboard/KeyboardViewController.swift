@@ -1400,14 +1400,16 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// Records the Hex key's touch-down timestamp and silently pre-warms the HTML capture page
-    /// without opening the audio session or `getUserMedia` until a tap or hold commits, so
-    /// sliding onto the Hex menu never pauses music or flashes the microphone indicator.
+    /// Records the Hex key's (or Dictate's) touch-down timestamp and starts in-keyboard capture
+    /// at once, so `getUserMedia` runs while the touch becomes a tap or a hold. Sliding onto
+    /// the style menu, or a cancelled touch, discards it after the microphone indicator has
+    /// shown and other audio has paused for a moment.
     private func hexKeyPressed(at time: TimeInterval) {
         hexKeyPressedAt = time
         guard viewModel.route == .inKeyboard,
               viewModel.stagePhase == .idle || viewModel.stagePhase == .failed else { return }
-        prepareLocalDictationIfNeeded()
+        KeyboardNeuralLM.shared.yieldForDictation()
+        localDictation.arm(in: view, microphone: bridge.microphone, pressedAt: time)
     }
 
     /// The touch-down that led to this start, if it was the Hex key's in the last 2 s.
