@@ -59,6 +59,8 @@ nonisolated final class OggOpusEncoder {
     /// Encodes what is left, padded to a whole packet, and returns the Ogg file.
     func finish() throws -> Data {
         try resample(nil)
+        // With any input, padding makes a packet; without, the stream would be headers alone.
+        guard inputFrames > 0 else { throw OggOpusError.noAudio }
         try encodeWholePackets(padding: true)
         try drain(endOfStream: true)
         // The last page's granule trims the padding and the encoder's tail (RFC 7845 §4.4).
@@ -74,6 +76,7 @@ nonisolated final class OggOpusEncoder {
         let encoder = try OggOpusEncoder(inputFormat: file.processingFormat)
         while file.framePosition < file.length {
             try file.read(into: chunk)
+            guard chunk.frameLength > 0 else { throw OggOpusError.unreadableFrames }
             try encoder.append(chunk)
         }
         return try encoder.finish()
@@ -82,7 +85,9 @@ nonisolated final class OggOpusEncoder {
     /// Resamples `buffer` to 16 kHz onto the end of `pending`; nil flushes the resampler's tail.
     private func resample(_ buffer: AVAudioPCMBuffer?) throws {
         let start = Int(pending.frameLength)
-        guard let room = AVAudioPCMBuffer(pcmFormat: pending.format, frameCapacity: pending.frameCapacity - pending.frameLength) else { return }
+        guard let room = AVAudioPCMBuffer(pcmFormat: pending.format, frameCapacity: pending.frameCapacity - pending.frameLength) else {
+            throw OggOpusError.resamplerFull
+        }
         var given = false
         var error: NSError?
         let status = resampler.convert(to: room, error: &error) { _, inputStatus in
@@ -143,9 +148,10 @@ nonisolated final class OggOpusEncoder {
             for index in 0..<Int(packets.packetCount) {
                 guard let packet = packets.packetDescriptions?[index] else { continue }
                 let frames = packet.mVariableFramesInPacket > 0 ? packet.mVariableFramesInPacket : Self.framesPerPacket
+                // Every packet's samples count, the pre-skip's priming included (RFC 7845 §4).
                 encodedGranule += Int64(frames) * Self.granuleScale
                 let data = Data(bytes: bytes + Int(packet.mStartOffset), count: Int(packet.mDataByteSize))
-                writer.write(packet: data, granule: preSkip + encodedGranule, endsPage: false)
+                writer.write(packet: data, granule: encodedGranule, endsPage: false)
             }
             if status == .endOfStream || status == .inputRanDry { return }
         }
@@ -170,6 +176,17 @@ nonisolated final class OggOpusEncoder {
         data.append(contentsOf: OggWriter.littleEndian(UInt32(0)))
         return data
     }
+}
+
+nonisolated enum OggOpusError: NoSpeechError, Equatable {
+    /// The recording ended before a single packet: nothing was said.
+    case noAudio
+    /// The file says it has more frames than it gives.
+    case unreadableFrames
+    /// More resampled audio than `pending` holds, from one oversized buffer.
+    case resamplerFull
+
+    var meansNoSpeech: Bool { self == .noAudio }
 }
 
 /// The last in-keyboard recording's Ogg Opus, encoded while it recorded, until its
@@ -200,10 +217,8 @@ nonisolated final class OggWriter {
     private var segments: [UInt8] = []
     private var body = Data()
     private var granule: Int64 = 0
-    /// The last finished page and its granule, held back so the end can mark it.
+    /// The last finished page, held back so the end can mark it.
     private var lastPage: Data?
-    private var pageGranule: Int64 = 0
-    private var writtenGranule: Int64 = 0
 
     /// Adds a packet ending at `granule`; `endsPage` gives it a page of its own (the headers).
     func write(packet: Data, granule: Int64, endsPage: Bool) {
@@ -215,11 +230,11 @@ nonisolated final class OggWriter {
         if endsPage { flush() }
     }
 
-    /// The stream, its last page flagged end-of-stream at `granule` (never before the page ahead).
+    /// The stream, its last page flagged end-of-stream at `granule`.
     func finish(granule end: Int64) -> Data {
         flush()
         guard var final = lastPage else { return output }
-        final.replaceSubrange(6..<14, with: Self.littleEndian(UInt64(bitPattern: max(end, writtenGranule))))
+        final.replaceSubrange(6..<14, with: Self.littleEndian(UInt64(bitPattern: end)))
         final[5] |= 0x04
         Self.stampChecksum(&final)
         output.append(final)
@@ -229,10 +244,7 @@ nonisolated final class OggWriter {
 
     private func flush() {
         guard !segments.isEmpty else { return }
-        if let lastPage {
-            output.append(lastPage)
-            writtenGranule = pageGranule
-        }
+        if let lastPage { output.append(lastPage) }
         var page = Data("OggS".utf8)
         page.append(0)
         page.append(sequence == 0 ? 0x02 : 0)
@@ -245,7 +257,6 @@ nonisolated final class OggWriter {
         page.append(body)
         Self.stampChecksum(&page)
         lastPage = page
-        pageGranule = granule
         sequence += 1
         segments = []
         body = Data()

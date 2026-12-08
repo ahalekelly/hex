@@ -130,7 +130,8 @@ final class KeyboardPCMFile: @unchecked Sendable {
             file = nil
             var ogg: Data?
             do {
-                ogg = try encoder?.finish()
+                // Nothing recorded has nothing to encode; the dictation ends as too short.
+                if frames > 0 { ogg = try encoder?.finish() }
             } catch {
                 Self.logger.error("Opus encoder didn't finish, uploading from the WAV: \(error, privacy: .public)")
             }
