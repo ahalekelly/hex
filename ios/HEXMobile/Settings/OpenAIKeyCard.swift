@@ -61,8 +61,10 @@ struct OpenAIKeyCard: View {
     private func save() {
         guard !trimmedDraft.isEmpty else { return }
         let key = trimmedDraft
-        update { try OpenAIKey.save(key) }
-        draft = ""
+        update {
+            try OpenAIKey.save(key)
+            draft = ""
+        }
     }
 
     /// Runs a keychain change, then shows what the keychain holds.
