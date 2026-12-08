@@ -6,6 +6,7 @@ struct CloudTranscriptionCard: View {
     @State private var provider = CloudTranscriptionSettings().provider
     @State private var model = CloudTranscriptionSettings().openRouterModel
     @State private var models: [OpenRouterTranscription.Model] = []
+    @State private var modelsError: String?
 
     var body: some View {
         SettingsCard {
@@ -42,12 +43,18 @@ struct CloudTranscriptionCard: View {
                 modelRow
             }
         }
-        .task { models = (try? await OpenRouterTranscription.models()) ?? [] }
+        .task {
+            do {
+                models = try await OpenRouterTranscription.models()
+            } catch {
+                modelsError = String(localized: "Couldn't load OpenRouter's models: \(error.localizedDescription)")
+            }
+        }
     }
 
     private var modelRow: some View {
         HStack(spacing: 12) {
-            SettingsRowLabel(title: String(localized: "Model"), detail: String(localized: "Only providers that keep no data"))
+            SettingsRowLabel(title: String(localized: "Model"), detail: modelsError ?? String(localized: "Only providers that keep no data"))
             Spacer(minLength: 8)
             Menu {
                 ForEach(models) { candidate in
