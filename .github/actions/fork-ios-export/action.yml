@@ -1,0 +1,75 @@
+name: Export the fork's iPhone app
+description: Archives the app ad hoc signed, then signs it for distribution while exporting to $RUNNER_TEMP/export.
+inputs:
+  build:
+    description: CFBundleVersion
+    required: true
+  method:
+    description: ExportOptions method, such as release-testing or app-store-connect
+    required: true
+  destination:
+    description: ExportOptions destination, export or upload
+    required: true
+  dist-cert-p12:
+    required: true
+  dist-cert-password:
+    required: true
+  asc-key-p8:
+    required: true
+runs:
+  using: composite
+  steps:
+    # Xcode 26's Swift compiler crashes compiling the app for Release.
+    - name: Select Xcode
+      shell: bash
+      run: sudo xcode-select -s /Applications/Xcode_27.2.app
+    - name: Generate project
+      shell: bash
+      run: ios/ci_scripts/ci_post_clone.sh
+    - uses: apple-actions/import-codesign-certs@v3
+      with:
+        p12-file-base64: ${{ inputs.dist-cert-p12 }}
+        p12-password: ${{ inputs.dist-cert-password }}
+    - name: Archive and export
+      shell: bash
+      working-directory: ios
+      env:
+        TEAM_ID: T3TBGN4UX7
+        ASC_KEY_ID: ZT4M83BNFY
+        ASC_ISSUER_ID: 1572e43c-4c24-4268-b52e-3f9460b87529
+        ASC_KEY_P8: ${{ inputs.asc-key-p8 }}
+        BUILD: ${{ inputs.build }}
+        METHOD: ${{ inputs.method }}
+        DESTINATION: ${{ inputs.destination }}
+      run: |
+        key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+        printf '%s\n' "$ASC_KEY_P8" > "$key"
+        # Export signs for distribution; signing the archive for real would need a development
+        # certificate. The archive is ad hoc signed instead: export keeps only the entitlements it
+        # finds there, and an unsigned archive would ship without the App Group.
+        xcodebuild -project HEXMobile.xcodeproj -scheme HEXMobile -configuration Release \
+          -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/HEX.xcarchive" \
+          -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
+          CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+          AD_HOC_CODE_SIGNING_ALLOWED=YES PROVISIONING_PROFILE_SPECIFIER= archive
+        app="$RUNNER_TEMP/HEX.xcarchive/Products/Applications/HEX.app"
+        for bundle in "$app" "$app/PlugIns/HEXKeyboard.appex"; do
+          codesign -d --entitlements - --xml "$bundle" | grep -q group.akelly.hex.mobile ||
+            { echo "::error::$bundle lacks the App Group entitlement"; exit 1; }
+        done
+        cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+          <key>method</key><string>$METHOD</string>
+          <key>destination</key><string>$DESTINATION</string>
+          <key>teamID</key><string>$TEAM_ID</string>
+          <key>signingStyle</key><string>automatic</string>
+          <key>manageAppVersionAndBuildNumber</key><false/>
+        </dict></plist>
+        EOF
+        # Homebrew's rsync breaks exportArchive ("Copy failed"); Xcode needs /usr/bin/rsync.
+        PATH=/usr/bin:$PATH xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/HEX.xcarchive" \
+          -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+          -allowProvisioningUpdates -authenticationKeyPath "$key" \
+          -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
