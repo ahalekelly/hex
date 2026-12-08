@@ -15,7 +15,14 @@ the area you touch is the spec for it.
 
 ## This fork
 
-This fork (Hex Cloud) dictates only with OpenAI's `gpt-transcribe`. Each recording, from the app or the keyboard, goes to OpenAI's transcription API, and Hex deletes it once transcribed. Enter your OpenAI API key in Settings › Dictation; Hex keeps it in the keychain the keyboard shares. Custom vocabulary is sent as keywords, and a language picked in Settings › Dictation language is sent as the language (Automatic lets OpenAI detect it). Styles, cleanup, word replacements and translation run on OpenAI's transcript as usual. When an in-keyboard transcription fails for a reason that may pass (offline, rate limited, an outage or a timeout), the keyboard keeps the recording and shows Retry beside the message, also the next time the keyboard opens; a new dictation, the message's ✕ or an hour drops it.
+This fork (Hex Cloud) dictates only in the cloud, with your own key for one of two services, picked in Settings › Dictation:
+
+- **MAI-Transcribe** (Microsoft's MAI-Transcribe-2.5 on Azure Speech, West US 2). Add a paid (S0) key and, optionally, a free (F0) key. Hex tries the free key first; once Azure says its monthly minutes are used up, Hex skips it until they refill and uses the paid key.
+- **OpenRouter**, with any of its transcription models that keep no data, picked in the same card. The default is Qwen3-ASR 1.7B.
+
+Hex keeps keys in the keychain the keyboard shares. The keyboard encodes each recording as Ogg Opus (24 kb/s) while you speak, sends it, and deletes it once transcribed. Custom vocabulary goes to MAI as a phrase list. A language picked in Settings › Dictation language goes to OpenRouter as the language; on Automatic, Hex formats and translates in the language the service heard, or the keyboard's when it doesn't say. Styles, cleanup, word replacements and translation run on the transcript as usual.
+
+Without a key, dictation doesn't start and says where to add one. While offline, the keyboard says so as you record. When a transcription fails for a reason that may pass (offline, rate limited, an outage or a timeout), the keyboard keeps the recording and shows Retry, also the next time it opens; a recording kept because you were offline is sent by itself once the connection returns while the keyboard is open. A new dictation, the message's ✕ or an hour drops it. Links into the app use the `akelly-hex://` scheme.
 
 Upstream's on-device engines stay in the source but are never used: `CloudDictation` turns off their settings at launch and hides them, including Live words and two-language dictation. The upstream docs below still describe those engines.
 
