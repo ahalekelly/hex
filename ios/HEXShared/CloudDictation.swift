@@ -1,6 +1,6 @@
 import Foundation
 
-/// This fork dictates with OpenAI only (`OpenAITranscription`). Upstream's on-device engines
+/// This fork dictates only in the cloud (`CloudTranscription`). Upstream's on-device engines
 /// stay in the source but are never picked, and their settings are hidden.
 nonisolated enum CloudDictation {
     /// Upstream's on-device speech settings (speech models, Live words, two-language

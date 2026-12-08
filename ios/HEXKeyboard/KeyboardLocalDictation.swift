@@ -1228,9 +1228,10 @@ final class KeyboardLocalDictation {
                 ))
             } catch {
                 let message = UserFacingError.message(for: error, context: .transcription)
-                let kept = !job.interrupted && !Task.isCancelled && OpenAITranscription.isWorthRetrying(error)
+                let failure = error as? CloudTranscriptionFailure
+                let kept = !job.interrupted && !Task.isCancelled && failure?.isWorthRetrying == true
                 if kept {
-                    KeyboardKeptRecording.keep(url, seconds: seconds, message: message)
+                    KeyboardKeptRecording.keep(url, seconds: seconds, message: message, offline: failure?.isOffline == true)
                 } else if !(job.interrupted && Task.isCancelled) {
                     // Given up on with the keyboard gone, its recording waits for the next keyboard.
                     try? FileManager.default.removeItem(at: url)

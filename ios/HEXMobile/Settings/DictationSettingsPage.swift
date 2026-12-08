@@ -89,7 +89,7 @@ struct DictationSettingsPage: View {
 
     var body: some View {
         SettingsPageScaffold(title: "Dictation", startsAt: opensAtSpeechModel ? Self.speechModelRow : nil) {
-            OpenAIKeyCard()
+            CloudTranscriptionCard()
 
             SettingsCard {
                 HStack(spacing: 12) {

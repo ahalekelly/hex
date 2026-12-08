@@ -1,15 +1,18 @@
 import Foundation
 
-/// An in-keyboard recording OpenAI couldn't transcribe for a reason that may pass (offline,
-/// rate limited, unavailable, timed out), kept so the keyboard's Retry sends it again without
-/// recording again (`KeyboardDictationBlock.retry`). One at most: a new recording, the
-/// notice's ✕ or an hour drops it. The file stays in the keyboard's temporary folder, as
+/// An in-keyboard recording the cloud provider couldn't transcribe for a reason that may pass
+/// (offline, rate limited, unavailable, timed out), kept so the keyboard's Retry sends it again
+/// without recording again (`KeyboardDictationBlock.retry`), by itself once the iPhone is back
+/// online after an offline failure. One at most: a new recording, the notice's ✕ or an hour
+/// drops it. The file stays in the keyboard's temporary folder, as
 /// `KeyboardInterruptedRecording`'s does.
 nonisolated struct KeyboardKeptRecording: Codable, Equatable, Sendable {
     let fileName: String
     let seconds: TimeInterval
     /// What the failure said, shown again beside Retry when the keyboard next opens.
     let message: String
+    /// It failed for want of a connection: the keyboard retries it once one returns.
+    let offline: Bool
     let at: TimeInterval
 
     static let keptFor: TimeInterval = 60 * 60
@@ -21,9 +24,9 @@ nonisolated struct KeyboardKeptRecording: Codable, Equatable, Sendable {
     }
 
     /// Keeps `url` in place of any earlier kept recording.
-    static func keep(_ url: URL, seconds: TimeInterval, message: String) {
+    static func keep(_ url: URL, seconds: TimeInterval, message: String, offline: Bool) {
         discard()
-        let record = Self(fileName: url.lastPathComponent, seconds: seconds, message: message, at: Date().timeIntervalSince1970)
+        let record = Self(fileName: url.lastPathComponent, seconds: seconds, message: message, offline: offline, at: Date().timeIntervalSince1970)
         if let data = try? JSONEncoder().encode(record) {
             defaults?.set(data, forKey: key)
         }
