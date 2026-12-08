@@ -15,7 +15,7 @@ the area you touch is the spec for it.
 
 ## This fork
 
-This fork (Hex Cloud) dictates only with OpenAI's `gpt-transcribe`. Each recording, from the app or the keyboard, goes to OpenAI's transcription API, and Hex deletes it once transcribed. Enter your OpenAI API key in Settings › Dictation; Hex keeps it in the keychain the keyboard shares. Custom vocabulary is sent as keywords, and a language picked in Settings › Dictation language is sent as the language (Automatic lets OpenAI detect it). Styles, cleanup, word replacements and translation run on OpenAI's transcript as usual.
+This fork (Hex Cloud) dictates only with OpenAI's `gpt-transcribe`. Each recording, from the app or the keyboard, goes to OpenAI's transcription API, and Hex deletes it once transcribed. Enter your OpenAI API key in Settings › Dictation; Hex keeps it in the keychain the keyboard shares. Custom vocabulary is sent as keywords, and a language picked in Settings › Dictation language is sent as the language (Automatic lets OpenAI detect it). Styles, cleanup, word replacements and translation run on OpenAI's transcript as usual. When an in-keyboard transcription fails for a reason that may pass (offline, rate limited, an outage or a timeout), the keyboard keeps the recording and shows Retry beside the message, also the next time the keyboard opens; a new dictation, the message's ✕ or an hour drops it.
 
 Upstream's on-device engines stay in the source but are never used: `CloudDictation` turns off their settings at launch and hides them, including Live words and two-language dictation. The upstream docs below still describe those engines.
 

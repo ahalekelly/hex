@@ -41,6 +41,15 @@ nonisolated enum OpenAITranscription {
         var meansNoSpeech: Bool { self == .empty }
     }
 
+    /// Whether the same recording may go through later: the connection, OpenAI's limits or
+    /// OpenAI itself, not the key, the recording's length or silence.
+    static func isWorthRetrying(_ error: Error) -> Bool {
+        switch error as? Failure {
+        case .offline, .rateLimited, .unavailable: true
+        case .missingKey, .keychain, .rejectedKey, .tooLong, .empty, nil: false
+        }
+    }
+
     static let endpoint = URL(string: "https://api.openai.com/v1/audio/transcriptions")!
     static let model = "gpt-transcribe"
     /// The language codes `gpt-transcribe` takes in `languages[]`; Chinese takes a regional
