@@ -1017,6 +1017,7 @@ final class FullKeyboardView: UIView {
 
     func refreshRecordingPanel() {
         guard let panel = recordingPanel, showsRecording else { return }
+        panel.showsOffline = model.isOffline
         panel.update(
             phase: model.dotScopePhase,
             style: model.style
