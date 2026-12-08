@@ -139,6 +139,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        CloudDictation.turnOffOnDeviceSpeech()
         reportFullAccess(force: true)
         // Before any typing log starts: the keyboard may update before Hex is opened.
         TypingLogSettings().turnOffOnce()
