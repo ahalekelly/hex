@@ -1015,7 +1015,7 @@ final class KeyboardLocalDictation {
                 KeyboardInterruptedRecording.clear(jobID: record.jobID)
             }
             do {
-                let (heard, language, _) = try await KeyboardTranscription.transcribe(
+                let (heard, language, _) = try await KeyboardCloudTranscription.transcribe(
                     record.url, hints: preferences.recognitionHints, audioSeconds: record.seconds
                 )
                 let steps = await DictationPipeline(preferences: preferences, language: language.identifier)
@@ -1139,7 +1139,7 @@ final class KeyboardLocalDictation {
             defer { Self.transcribingJobs.remove(job.id) }
             let started = Date()
             do {
-                let (heard, language, engine) = try await KeyboardTranscription.transcribe(url, hints: hints, audioSeconds: seconds)
+                let (heard, language, engine) = try await KeyboardCloudTranscription.transcribe(url, hints: hints, audioSeconds: seconds)
                 // A recording left for the next keyboard stays until its text is held.
                 if !job.interrupted { try? FileManager.default.removeItem(at: url) }
                 let locale = language.identifier

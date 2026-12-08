@@ -226,7 +226,7 @@ final class DictationController {
         self.audio = resolvedAudio
         self.keyboardBridge = resolvedBridge
         self.transcriber = initialTranscriber
-        self.transcriberFactory = transcriberFactory ?? Self.defaultTranscriber
+        self.transcriberFactory = transcriberFactory ?? { OpenAITranscriber() }
         self.multilingualDownload = multilingualDownload ?? ParakeetUltraDownload()
         self.downloadNetwork = downloadNetwork ?? .shared
         self.cleaner = cleaner
@@ -285,7 +285,7 @@ final class DictationController {
         #endif
 
         if autoPrepareOnInit {
-            prepareAtLaunch(hasCachedModel: hasCachedModel)
+            prepareModel()
         }
     }
 
