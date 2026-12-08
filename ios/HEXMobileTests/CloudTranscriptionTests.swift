@@ -90,11 +90,11 @@ final class CloudTranscriptionTests: XCTestCase {
     func testOggOpusPagesAreValidAndEndAtTheRecordingsLength() throws {
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("tone-\(UUID()).wav")
         defer { try? FileManager.default.removeItem(at: wav) }
-        let seconds = 1.5
+        let seconds = 3.0
         try writeTone(to: wav, sampleRate: 48_000, seconds: seconds)
 
         let pages = try oggPages(OggOpusEncoder.encode(wav))
-        XCTAssertGreaterThan(pages.count, 2)
+        XCTAssertGreaterThan(pages.count, 3, "at least two audio pages")
         XCTAssertEqual(pages.first?.flags, 0x02)
         XCTAssertEqual(pages.last?.flags, 0x04)
         XCTAssertEqual(pages.map(\.sequence), Array(0..<UInt32(pages.count)))
@@ -103,6 +103,19 @@ final class CloudTranscriptionTests: XCTestCase {
         XCTAssertEqual(head.prefix(8), Data("OpusHead".utf8))
         let preSkip = Int64(head[10]) | Int64(head[11]) << 8
         XCTAssertEqual(pages.last?.granule, preSkip + Int64(seconds * 48_000))
+        // Before the last page, a granule is every sample its packets decode to, pre-skip included.
+        var decoded: Int64 = 0
+        for page in pages[2..<(pages.count - 1)] {
+            decoded += page.packets.reduce(0) { $0 + opusSamples($1) }
+            XCTAssertEqual(page.granule, decoded)
+        }
+    }
+
+    func testEncodingNoAudioThrows() throws {
+        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+        XCTAssertThrowsError(try OggOpusEncoder(inputFormat: format).finish()) { error in
+            XCTAssertEqual(error as? OggOpusError, .noAudio)
+        }
     }
 
     private func send(
@@ -134,8 +147,21 @@ final class CloudTranscriptionTests: XCTestCase {
         try file.write(from: buffer)
     }
 
-    private func oggPages(_ data: Data) throws -> [(flags: UInt8, granule: Int64, sequence: UInt32, body: Data)] {
-        var pages: [(flags: UInt8, granule: Int64, sequence: UInt32, body: Data)] = []
+    /// A packet's length at 48 kHz from its TOC byte (RFC 6716 §3.1).
+    private func opusSamples(_ packet: Data) -> Int64 {
+        let toc = packet[packet.startIndex]
+        let config = Int(toc >> 3)
+        let tenthsOfMS = config < 12 ? [100, 200, 400, 600][config % 4] : config < 16 ? [100, 200][config % 2] : [25, 50, 100, 200][config % 4]
+        let frames = switch toc & 0x3 {
+        case 0: 1
+        case 1, 2: 2
+        default: Int(packet[packet.startIndex + 1] & 0x3F)
+        }
+        return Int64(frames * tenthsOfMS * 48 / 10)
+    }
+
+    private func oggPages(_ data: Data) throws -> [(flags: UInt8, granule: Int64, sequence: UInt32, body: Data, packets: [Data])] {
+        var pages: [(flags: UInt8, granule: Int64, sequence: UInt32, body: Data, packets: [Data])] = []
         var offset = data.startIndex
         while offset < data.endIndex {
             XCTAssertEqual(data[offset..<offset + 4], Data("OggS".utf8))
@@ -148,7 +174,18 @@ final class CloudTranscriptionTests: XCTestCase {
             XCTAssertEqual(page[22..<26], stored, "bad checksum")
             let granule = page[6..<14].reversed().reduce(Int64(0)) { $0 << 8 | Int64($1) }
             let sequence = page[18..<22].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-            pages.append((page[5], granule, sequence, Data(page[(27 + count)...])))
+            var packets: [Data] = []
+            var packet = Data()
+            var position = 27 + count
+            for value in page[27..<(27 + count)] {
+                packet.append(page[position..<(position + Int(value))])
+                position += Int(value)
+                if value < 255 {
+                    packets.append(packet)
+                    packet = Data()
+                }
+            }
+            pages.append((page[5], granule, sequence, Data(page[(27 + count)...]), packets))
             offset = end
         }
         return pages

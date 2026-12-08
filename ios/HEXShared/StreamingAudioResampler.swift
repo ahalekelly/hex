@@ -642,7 +642,7 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
                 resampler.reset()
             }
             var ogg: Data?
-            if failure == nil {
+            if failure == nil, frames > 0 {
                 do {
                     ogg = try opus?.finish()
                 } catch {
