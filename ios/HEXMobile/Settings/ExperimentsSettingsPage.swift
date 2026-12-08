@@ -108,6 +108,7 @@ struct ExperimentsSettingsPage: View {
             whileDictatingRow
             SettingsDivider()
 
+            if CloudDictation.showsOnDeviceSpeech {
             SettingsToggleRow(
                 title: String(localized: "Two-language dictation"),
                 detail: String(localized: "Checks a second keyboard language and keeps the better match"),
@@ -118,6 +119,7 @@ struct ExperimentsSettingsPage: View {
             )
 
             SettingsDivider()
+            }
 
             SettingsToggleRow(
                 title: String(localized: "Show what goes in"),
@@ -159,6 +161,7 @@ struct ExperimentsSettingsPage: View {
             )
             .disabled(!cleanupAvailability.isAvailable)
 
+            if CloudDictation.showsOnDeviceSpeech {
             SettingsDivider()
 
             SettingsToggleRow(
@@ -183,6 +186,7 @@ struct ExperimentsSettingsPage: View {
                     DictationController.shared.cohereNanoChanged()
                     revision += 1
                 }
+            }
             }
         }
     }
