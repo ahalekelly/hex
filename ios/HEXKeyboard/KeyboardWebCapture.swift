@@ -330,6 +330,10 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         || (builtIn && inputs.find((d) => /iphone|ipad|built-in/i.test(d.label)));
       return found ? found.deviceId : null;
     }
+    // The input the last start opened, when it was the one asked for (by `label`, else the
+    // built-in one), so the next start for the same choice opens it without listing devices.
+    let remembered = null;
+    const wanted = (label, builtIn, opened) => label ? opened === label : (builtIn && /iphone|ipad|built-in/i.test(opened));
     const track = () => stream && stream.getAudioTracks()[0];
     // Tells the keyboard the context's state and the track's whenever either changes, so it
     // doesn't take an interrupted capture's silence for the end of the dictation.
@@ -402,16 +406,27 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
       let s = null, c = null;
       try {
         const choosing = !!label || builtIn;
-        let id = choosing && hasPermissionLabels ? await chosenMicrophone(label, builtIn) : null;
+        const choice = label + "|" + builtIn;
+        let id = choosing && remembered && remembered.choice === choice ? remembered.id : null;
+        if (choosing && !id && hasPermissionLabels) id = await chosenMicrophone(label, builtIn);
         if (stale()) return;
         const listed = Date.now();
-        s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
+        try {
+          s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
+        } catch (error) {
+          // The remembered input is gone: list the devices as a first start does.
+          if (!remembered || remembered.id !== id) throw error;
+          remembered = null;
+          id = await chosenMicrophone(label, builtIn);
+          if (stale()) return;
+          s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
+        }
         if (stale()) return release(s);
         hasPermissionLabels = true;
         const opened = Date.now();
         const openedTrack = s.getAudioTracks()[0];
         const openedLabel = (openedTrack && openedTrack.label) || "";
-        const alreadyMatches = label ? openedLabel === label : (builtIn && /iphone|ipad|built-in/i.test(openedLabel));
+        const alreadyMatches = wanted(label, builtIn, openedLabel);
         if (choosing && !id && !alreadyMatches) {
           id = await chosenMicrophone(label, builtIn);
           if (stale()) return release(s);
@@ -421,7 +436,9 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
             if (stale()) return release(s);
           }
         }
-        const finalDeviceId = id || (s.getAudioTracks()[0] && s.getAudioTracks()[0].getSettings().deviceId) || null;
+        const finalTrack = s.getAudioTracks()[0];
+        const finalDeviceId = id || (finalTrack && finalTrack.getSettings().deviceId) || null;
+        remembered = choosing && finalDeviceId && finalTrack && wanted(label, builtIn, finalTrack.label) ? { choice, id: finalDeviceId } : null;
         const mic = Date.now();
         try { c = new AudioContext({ sampleRate: 16000 }); } catch (e) { c = new AudioContext(); }
         await c.resume();

@@ -1035,7 +1035,8 @@ app, a warm session and the Action Button each kept 59.8 s.
   headset's call link can take 0.5–2 s, unmeasured here). The setting replaced
   Always use iPhone microphone: left on it reads as Automatic, turned off as
   Bluetooth. In-keyboard dictation asks WebKit for the same input by name
-  (`deviceId`), read from the keyboard's own session; left to itself WebKit
+  (`deviceId`), read from the keyboard's own session, and the page remembers the input it
+  opened for the same choice so later starts skip listing devices; left to itself WebKit
   takes the input of the route already playing, the iPhone's while a car or
   headphones play over A2DP. Its capture session (`playAndRecord`,
   `videoChat`, no `mixWithOthers`) no app can change: other apps' video and
