@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Hex</string>
+	<string>Hex Cloud</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -44,7 +44,7 @@
 			<string>anomaly.hex.mobile.keyboard-session</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>hex-dictation</string>
+				<string>akelly-hex</string>
 			</array>
 		</dict>
 	</array>
@@ -55,7 +55,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Hex turns what you say into text on this iPhone. Audio never leaves it and is deleted once it's transcribed.</string>
+	<string>Hex sends what you say to the transcription service you pick (Microsoft or OpenRouter) to turn it into text, and deletes the recording once it's transcribed.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Hex uses Apple's on-device speech recognition to turn what you say into text. Nothing you say is sent to a server.</string>
 	<key>NSSupportsLiveActivities</key>
