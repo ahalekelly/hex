@@ -812,6 +812,13 @@ struct KeyboardSurfaceView: View {
             HStack(spacing: 6) {
                 HexStatusDot(color: HexTheme.danger, size: 6.5)
                 KeyboardRecordingClockText(clock: model.clock, color: p.textBase)
+                if model.isOffline {
+                    Text("Offline: sends when back online")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(p.textMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             .hexTrayReveal(slot == .recording, reduceMotion: reduceMotion, offsetY: 2)
 

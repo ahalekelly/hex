@@ -109,34 +109,34 @@ struct ExperimentsSettingsPage: View {
             SettingsDivider()
 
             if CloudDictation.showsOnDeviceSpeech {
-            SettingsToggleRow(
-                title: String(localized: "Two-language dictation"),
-                detail: String(localized: "Checks a second keyboard language and keeps the better match"),
-                isOn: toggleBinding(
-                    { TwoLanguageDictationSettings().isEnabled },
-                    { TwoLanguageDictationSettings().isEnabled = $0 }
+                SettingsToggleRow(
+                    title: String(localized: "Two-language dictation"),
+                    detail: String(localized: "Checks a second keyboard language and keeps the better match"),
+                    isOn: toggleBinding(
+                        { TwoLanguageDictationSettings().isEnabled },
+                        { TwoLanguageDictationSettings().isEnabled = $0 }
+                    )
                 )
-            )
 
-            SettingsDivider()
+                SettingsDivider()
+
+                SettingsToggleRow(
+                    title: String(localized: "Show what goes in"),
+                    detail: String(localized: "The words over the keys are provisional: the text Hex inserts can read differently. This shows that text for a moment before it goes in."),
+                    isOn: toggleBinding(
+                        { ShowWhatGoesInSettings().isEnabled },
+                        { ShowWhatGoesInSettings().isEnabled = $0 }
+                    )
+                )
+                SettingsToggleRow(
+                    title: String(localized: "Live words from the speech model"),
+                    detail: String(localized: "The words over the keys come from the speech model that writes your text, so they read like what goes in. Uses more battery while you dictate."),
+                    isOn: toggleBinding(
+                        { ParakeetLiveWordsSettings().isEnabled },
+                        { ParakeetLiveWordsSettings().isEnabled = $0 }
+                    )
+                )
             }
-
-            SettingsToggleRow(
-                title: String(localized: "Show what goes in"),
-                detail: String(localized: "The words over the keys are provisional: the text Hex inserts can read differently. This shows that text for a moment before it goes in."),
-                isOn: toggleBinding(
-                    { ShowWhatGoesInSettings().isEnabled },
-                    { ShowWhatGoesInSettings().isEnabled = $0 }
-                )
-            )
-            SettingsToggleRow(
-                title: String(localized: "Live words from the speech model"),
-                detail: String(localized: "The words over the keys come from the speech model that writes your text, so they read like what goes in. Uses more battery while you dictate."),
-                isOn: toggleBinding(
-                    { ParakeetLiveWordsSettings().isEnabled },
-                    { ParakeetLiveWordsSettings().isEnabled = $0 }
-                )
-            )
 
             SettingsDivider()
 
