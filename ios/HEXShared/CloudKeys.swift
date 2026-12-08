@@ -14,6 +14,11 @@ nonisolated enum CloudProvider: String, CaseIterable, Sendable {
     }
 }
 
+extension Notification.Name {
+    /// The provider or one of its keys changed, so whether Hex has a key may have.
+    static let cloudTranscriptionChanged = Notification.Name("hex.cloudTranscriptionChanged")
+}
+
 /// The provider and OpenRouter model, in the App Group so the keyboard reads what Hex saved.
 nonisolated struct CloudTranscriptionSettings {
     static let defaultOpenRouterModel = "qwen/qwen3-asr-1.7b"
@@ -23,7 +28,10 @@ nonisolated struct CloudTranscriptionSettings {
 
     var provider: CloudProvider {
         get { defaults?.string(forKey: Self.providerKey).flatMap(CloudProvider.init(rawValue:)) ?? .openRouter }
-        nonmutating set { defaults?.set(newValue.rawValue, forKey: Self.providerKey) }
+        nonmutating set {
+            defaults?.set(newValue.rawValue, forKey: Self.providerKey)
+            NotificationCenter.default.post(name: .cloudTranscriptionChanged, object: nil)
+        }
     }
 
     var openRouterModel: String {
@@ -80,12 +88,14 @@ nonisolated enum CloudKey: String, CaseIterable, Sendable {
         }
         guard status == errSecSuccess else { throw CloudTranscriptionFailure.keychain(status) }
         MAIQuota().forget(self)
+        NotificationCenter.default.post(name: .cloudTranscriptionChanged, object: nil)
     }
 
     func remove() throws {
         let status = SecItemDelete(item as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw CloudTranscriptionFailure.keychain(status) }
         MAIQuota().forget(self)
+        NotificationCenter.default.post(name: .cloudTranscriptionChanged, object: nil)
     }
 }
 
