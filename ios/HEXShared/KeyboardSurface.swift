@@ -675,7 +675,7 @@ struct KeyboardSurfaceView: View {
     /// and ✕, which puts the note away. A tap on the words does nothing.
     private func noteActions(_ note: BarNote, palette p: KeyboardChromePalette) -> some View {
         HStack(spacing: 6) {
-            if note == .translation || model.dictationBlock?.opensHex == true {
+            if note == .translation || model.dictationBlock?.action != nil {
                 openHexChip(note, palette: p)
             }
 
@@ -708,7 +708,7 @@ struct KeyboardSurfaceView: View {
             case .dictationBlock: model.openHexForDictationBlock()
             }
         } label: {
-            Text("Open Hex")
+            Text(note == .translation ? String(localized: "Open Hex") : model.dictationBlock?.action ?? "")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(p.textBase)
                 .lineLimit(1)
