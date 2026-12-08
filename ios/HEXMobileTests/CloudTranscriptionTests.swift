@@ -40,10 +40,18 @@ final class CloudTranscriptionTests: XCTestCase {
         XCTAssertNil(quota.spentUntil(.maiFree, now: now))
     }
 
+    func testBrokenFreeKeyFallsBackToPaid() async throws {
+        let (slot, _, response) = try await send(keys, answers: ["free": 401, "paid": 200])
+        XCTAssertEqual(slot, .maiPaid)
+        XCTAssertEqual(response.statusCode, 200)
+        XCTAssertNil(quota.spentUntil(.maiFree, now: now))
+    }
+
     func testLastKeyAnswersEvenWhenSpent() async throws {
         let (slot, _, response) = try await send(keys, answers: ["free": 403, "paid": 403])
         XCTAssertEqual(slot, .maiPaid)
         XCTAssertEqual(response.statusCode, 403)
+        XCTAssertNil(quota.spentUntil(.maiPaid, now: now), "a paid key's 403 is billing, not monthly minutes")
 
         let single = [keys[0]]
         let (_, _, again) = try await send(single, answers: ["free": 403])

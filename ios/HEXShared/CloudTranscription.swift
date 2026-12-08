@@ -67,13 +67,11 @@ nonisolated enum CloudTranscriptionFailure: HexDescribedError, NoSpeechError, Eq
 /// Transcribes a recording with the provider picked in Settings › Dictation (`CloudProvider`),
 /// the only engine this fork dictates with (`CloudDictation`), from the app and the keyboard.
 nonisolated enum CloudTranscription {
-    static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        // Under the keyboard's transcription watchdog (`KeyboardJobWatchdog.transcription`, 120 s),
-        // which would end the dictation without a message.
-        configuration.timeoutIntervalForResource = 90
-        return URLSession(configuration: configuration)
-    }()
+    static let session = URLSession(configuration: .ephemeral)
+    /// The whole transcription's time (encoding, a second key or format), under the keyboard's
+    /// watchdog (`KeyboardJobWatchdog.transcription`, 120 s), which would end the dictation
+    /// without a message.
+    static let deadline: Duration = .seconds(100)
 
     /// The picked provider's failure when it has no key, checked before recording starts.
     static func missingKey() -> CloudTranscriptionFailure? {
@@ -86,6 +84,19 @@ nonisolated enum CloudTranscription {
     /// custom vocabulary and Learn how I type's meant words. `verbatim` keeps MAI from dropping
     /// fillers, for Hex's Verbatim style.
     static func transcribe(_ audio: URL, hints: [String], verbatim: Bool) async throws -> (text: String, heard: String?) {
+        let provider = CloudTranscriptionSettings().provider
+        return try await withThrowingTaskGroup(of: (text: String, heard: String?).self) { group in
+            group.addTask { try await transcribeWithoutDeadline(audio, hints: hints, verbatim: verbatim) }
+            group.addTask {
+                try await Task.sleep(for: deadline)
+                throw CloudTranscriptionFailure.unavailable(provider, status: nil)
+            }
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
+    }
+
+    private static func transcribeWithoutDeadline(_ audio: URL, hints: [String], verbatim: Bool) async throws -> (text: String, heard: String?) {
         let settings = CloudTranscriptionSettings()
         let provider = settings.provider
         let keys = try settings.keys()
@@ -130,17 +141,20 @@ nonisolated enum CloudTranscription {
         FileManager.default.temporaryDirectory.appendingPathComponent("cloud-\(UUID().uuidString).\(pathExtension)")
     }
 
-    /// Uploads `body`; a lost connection or a timeout is the provider's failure, not Foundation's.
+    /// Uploads `body`. No connection is `offline`, which the keyboard resends once back
+    /// online; any other network failure (a timeout, TLS, a captive portal) is the provider's.
     static func send(_ request: URLRequest, body: URL, provider: CloudProvider) async throws -> (Data, HTTPURLResponse) {
         do {
             let (data, response) = try await session.upload(for: request, fromFile: body)
             guard let http = response as? HTTPURLResponse else { throw CloudTranscriptionFailure.unavailable(provider, status: nil) }
             return (data, http)
         } catch let error as URLError {
-            if error.code == .cancelled { throw CancellationError() }
-            throw error.code == .timedOut
-                ? CloudTranscriptionFailure.unavailable(provider, status: nil)
-                : CloudTranscriptionFailure.offline(provider)
+            switch error.code {
+            case .cancelled: throw CancellationError()
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
+                throw CloudTranscriptionFailure.offline(provider)
+            default: throw CloudTranscriptionFailure.unavailable(provider, status: nil)
+            }
         }
     }
 
@@ -187,8 +201,8 @@ nonisolated enum MAITranscription {
     }
 
     /// Sends with each key in turn, skipping one whose quota is spent unless it is the last.
-    /// A 403 (the free tier's monthly minutes) marks the key spent until it refills; a 403 or
-    /// 429 moves on to the next key, and the last key's answer is final.
+    /// The free key's 403 (its monthly minutes) marks it spent until they refill; a 401, 403
+    /// or 429 moves on to the next key, and the last key's answer is final.
     static func sendTryingKeys(
         _ keys: [(slot: CloudKey, key: String)],
         quota: MAIQuota = MAIQuota(),
@@ -200,10 +214,10 @@ nonisolated enum MAITranscription {
         }.map(\.element)
         for (index, key) in usable.enumerated() {
             let (data, response) = try await send(key.key)
-            if response.statusCode == 403 {
+            if response.statusCode == 403 && key.slot == .maiFree {
                 quota.markSpent(key.slot, until: MAIQuota.refill(retryAfter: response.value(forHTTPHeaderField: "Retry-After"), now: now))
             }
-            if index == usable.count - 1 || ![403, 429].contains(response.statusCode) {
+            if index == usable.count - 1 || ![401, 403, 429].contains(response.statusCode) {
                 return (key.slot, data, response)
             }
         }
@@ -300,7 +314,9 @@ nonisolated enum OpenRouterTranscription {
     /// OpenRouter's transcription models that keep no data, by name.
     static func models() async throws -> [Model] {
         struct Catalog: Decodable { let data: [Model] }
-        let (data, _) = try await URLSession.shared.data(from: modelsURL)
+        let (data, response) = try await URLSession.shared.data(from: modelsURL)
+        let status = (response as? HTTPURLResponse)?.statusCode
+        guard status == 200 else { throw CloudTranscriptionFailure.unavailable(.openRouter, status: status) }
         return try JSONDecoder().decode(Catalog.self, from: data).data.sorted { $0.name < $1.name }
     }
 
