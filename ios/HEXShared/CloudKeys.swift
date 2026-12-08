@@ -40,9 +40,13 @@ nonisolated struct CloudTranscriptionSettings {
     }
 
     /// The picked provider's keys in the order they are tried: MAI's free key, then its paid key.
-    func keys() throws -> [(slot: CloudKey, key: String)] {
+    func keys() throws(CloudTranscriptionFailure) -> [(slot: CloudKey, key: String)] {
         let slots: [CloudKey] = provider == .mai ? [.maiFree, .maiPaid] : [.openRouter]
-        return try slots.compactMap { slot in try slot.read().map { (slot, $0) } }
+        var keys: [(slot: CloudKey, key: String)] = []
+        for slot in slots {
+            if let key = try slot.read() { keys.append((slot, key)) }
+        }
+        return keys
     }
 }
 
@@ -64,7 +68,7 @@ nonisolated enum CloudKey: String, CaseIterable, Sendable {
         ]
     }
 
-    func read() throws -> String? {
+    func read() throws(CloudTranscriptionFailure) -> String? {
         var query = item
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne

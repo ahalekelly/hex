@@ -73,11 +73,15 @@ nonisolated enum CloudTranscription {
     /// without a message.
     static let deadline: Duration = .seconds(100)
 
-    /// The picked provider's failure when it has no key, checked before recording starts.
-    static func missingKey() -> CloudTranscriptionFailure? {
+    /// Why the picked provider can't transcribe: it has no key, or the keychain couldn't read
+    /// one. Checked before recording starts.
+    static func keyProblem() -> CloudTranscriptionFailure? {
         let settings = CloudTranscriptionSettings()
-        guard (try? settings.keys())?.isEmpty ?? false else { return nil }
-        return .missingKey(settings.provider)
+        do {
+            return try settings.keys().isEmpty ? .missingKey(settings.provider) : nil
+        } catch {
+            return error
+        }
     }
 
     /// The transcript and the language the provider heard (ISO 639-1), when it says. `hints` are
