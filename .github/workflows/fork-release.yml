@@ -28,13 +28,14 @@ jobs:
           dist-cert-p12: ${{ secrets.DIST_CERT_P12 }}
           dist-cert-password: ${{ secrets.DIST_CERT_PASSWORD }}
           asc-key-p8: ${{ secrets.ASC_KEY_P8 }}
+      - run: mv "$RUNNER_TEMP"/export/*.ipa "$RUNNER_TEMP/Hex.ipa"
       - name: Publish the IPA
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^ *MARKETING_VERSION: *//p' ios/project.yml | head -1)
           tag="fork-ios-$version-${{ steps.build.outputs.number }}"
-          mv "$RUNNER_TEMP"/export/*.ipa "$RUNNER_TEMP/Hex.ipa"
           gh release create "$tag" "$RUNNER_TEMP/Hex.ipa" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Hex $tag" --notes "Ad hoc build of $GITHUB_SHA for Adrian's iPhone." --latest=false
       - name: Show signatures (temporary)

@@ -44,11 +44,19 @@ runs:
       run: |
         key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
         printf '%s\n' "$ASC_KEY_P8" > "$key"
-        # Export signs for distribution; signing the archive would need a development certificate.
+        # Export signs for distribution; signing the archive for real would need a development
+        # certificate. The archive is ad hoc signed instead: export keeps only the entitlements it
+        # finds there, and an unsigned archive would ship without the App Group.
         xcodebuild -project HEXMobile.xcodeproj -scheme HEXMobile -configuration Release \
           -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/HEX.xcarchive" \
           -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
-          CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO archive
+          CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+          AD_HOC_CODE_SIGNING_ALLOWED=YES PROVISIONING_PROFILE_SPECIFIER= archive
+        app="$RUNNER_TEMP/HEX.xcarchive/Products/Applications/HEX.app"
+        for bundle in "$app" "$app/PlugIns/HEXKeyboard.appex"; do
+          codesign -d --entitlements - --xml "$bundle" | grep -q group.akelly.hex.mobile ||
+            { echo "::error::$bundle lacks the App Group entitlement"; exit 1; }
+        done
         cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
