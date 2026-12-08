@@ -66,6 +66,8 @@ nonisolated enum KeyboardDictationBlock: Equatable, Sendable {
     /// A transcription failed for a reason that may pass, and its recording is kept
     /// (`KeyboardKeptRecording`): what failed, with Retry instead of Open Hex.
     case retry(message: String)
+    /// The cloud provider picked in Hex has no key: Open Hex opens Settings › Dictation.
+    case needsKey(provider: String)
 
     var line: String {
         switch self {
@@ -81,6 +83,8 @@ nonisolated enum KeyboardDictationBlock: Equatable, Sendable {
             String(localized: "Lockdown Mode blocks dictation in the keyboard")
         case .retry(let message):
             message
+        case .needsKey(let provider):
+            String(localized: "Add your \(provider) key in Hex to dictate")
         }
     }
 
@@ -88,7 +92,7 @@ nonisolated enum KeyboardDictationBlock: Equatable, Sendable {
     var opensHex: Bool {
         switch self {
         case .languageUnavailable, .retry: false
-        case .speechModel, .memory, .setUp: true
+        case .speechModel, .memory, .setUp, .needsKey: true
         }
     }
 
@@ -174,6 +178,8 @@ final class KeyboardViewModel: ObservableObject {
     let liveText = LiveDictationText()
 
     @Published var hasFullAccess = true
+    /// No connection while the keyboard records (`KeyboardConnectivity`): the bar says so.
+    @Published var isOffline = false
     @Published var needsGlobeKey = true
     /// The bar's return key for the field's type, as the full keyboard's, and whether it's on.
     @Published var returnKey = ReturnKeyStyle(.default)
@@ -305,6 +311,12 @@ final class KeyboardViewModel: ObservableObject {
         if case .retry = dictationBlock {
             hideDictationBlock()
             onRetryDictation?()
+            return
+        }
+        if case .needsKey = dictationBlock {
+            dismissDictationBlock()
+            // Settings › Dictation, where the keys are.
+            onOpenURL?(KeyboardLaunchRequest.translationSettings.url)
             return
         }
         guard dictationBlock?.opensHex != false else { return }

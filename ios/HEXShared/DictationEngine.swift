@@ -15,8 +15,8 @@ nonisolated enum DictationEngine: Equatable, Sendable {
     case parakeetUltra
     /// Opt-in Labs 14-language Core ML model (35 s int8_pc, auto-LID).
     case cohereNano
-    /// OpenAI `gpt-transcribe` in the cloud (`OpenAITranscription`).
-    case openAI
+    /// The cloud provider picked in Settings › Dictation (`CloudTranscription`).
+    case cloud
 
     var displayName: String {
         switch self {
@@ -25,7 +25,7 @@ nonisolated enum DictationEngine: Equatable, Sendable {
         case .parakeetV2: "Parakeet V2"
         case .parakeetUltra: "Parakeet Ultra"
         case .cohereNano: "Cohere Nano"
-        case .openAI: "OpenAI"
+        case .cloud: "Cloud"
         }
     }
 
@@ -36,7 +36,7 @@ nonisolated enum DictationEngine: Equatable, Sendable {
     /// Whether getting this engine ready downloads a model in Hex (not `SFSpeechRecognizer`,
     /// whose model iOS keeps).
     var downloads: Bool {
-        self != .onDeviceRecognizer && self != .openAI
+        self != .onDeviceRecognizer && self != .cloud
     }
 
     /// Whether the keyboard's own speech preparation simply follows Hex's app engine: Apple
@@ -48,7 +48,7 @@ nonisolated enum DictationEngine: Equatable, Sendable {
         switch self {
         case .appleSpeech, .onDeviceRecognizer:
             !keyboardNeedsHex
-        case .openAI:
+        case .cloud:
             true
         case .undecided, .parakeetV2, .parakeetUltra, .cohereNano:
             false

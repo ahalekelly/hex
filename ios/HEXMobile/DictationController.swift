@@ -232,7 +232,7 @@ final class DictationController {
         self.audio = resolvedAudio
         self.keyboardBridge = resolvedBridge
         self.transcriber = initialTranscriber
-        self.transcriberFactory = transcriberFactory ?? { OpenAITranscriber() }
+        self.transcriberFactory = transcriberFactory ?? { CloudTranscriber() }
         self.multilingualDownload = multilingualDownload ?? ParakeetUltraDownload()
         self.downloadNetwork = downloadNetwork ?? .shared
         self.cleaner = cleaner
@@ -616,6 +616,13 @@ final class DictationController {
         if keyboardJobID != nil {
             setKeyboardMessage(nil)
         }
+        if let reason = transcriber.notReadyReason {
+            let message = UserFacingError.message(for: reason, context: .transcription)
+            setKeyboardMessage(keyboardJobID != nil ? message : nil)
+            transition(capture: .failed(message: TimedMessage(text: message, at: now()), retryableWithModelReady: isModelReady))
+            publishKeyboardSnapshot()
+            return
+        }
 
         // Bumping generation invalidates any stale winding-down transcription task so it can never
         // overwrite our new capture's phase, job state, or temporary WAV file.
@@ -781,7 +788,7 @@ final class DictationController {
             let transcribeStarted = Date()
 
             do {
-                let rawText = try await activeTranscriber.transcribe(
+                let (rawText, heard) = try await activeTranscriber.transcription(
                     captureURL,
                     vocabulary: session.preferences.recognitionHints
                 )
@@ -790,7 +797,7 @@ final class DictationController {
                 }
                 // The steps in-keyboard dictation runs too, plus Apple Intelligence's cleanup,
                 // in the language the transcript came out in.
-                let transcriptLanguage = await activeTranscriber.lastTranscriptLanguage ?? session.language
+                let transcriptLanguage = CloudTranscription.language(heard: heard, current: session.language)
                 let pipeline = DictationPipeline(
                     preferences: session.preferences,
                     language: transcriptLanguage
