@@ -12,6 +12,7 @@ struct HEXMobileApp: App {
     @State private var homeRequests = 0
 
     init() {
+        CloudDictation.turnOffOnDeviceSpeech()
         TypingLogSettings().turnOffOnce()
         #if DEBUG
         FullKeyboardSettings().applyLaunchArguments()
