@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Hex</string>
+	<string>Hex Cloud</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
