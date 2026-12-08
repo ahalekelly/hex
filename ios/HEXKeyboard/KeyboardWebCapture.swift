@@ -75,11 +75,14 @@ struct WarmStartTimeline {
     }
 }
 
-/// 16-bit mono PCM chunks from the page, written as a WAV file on a serial background queue.
+/// 16-bit mono PCM chunks from the page, written as a WAV file on a serial background queue
+/// and encoded as they arrive into the Ogg Opus upload (`RecordingUploads`). The WAV stays for
+/// Retry and as the fallback when the encoder fails.
 final class KeyboardPCMFile: @unchecked Sendable {
     private static let writerQueue = DispatchQueue(label: "anomaly.hex.keyboard.pcm-writer", qos: .userInitiated)
     let url: URL
     private var file: AVAudioFile?
+    private var encoder: OggOpusEncoder?
     private let format: AVAudioFormat
     private var frames: AVAudioFramePosition = 0
 
@@ -90,6 +93,7 @@ final class KeyboardPCMFile: @unchecked Sendable {
         }
         self.format = format
         file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true)
+        encoder = try? OggOpusEncoder(inputFormat: format)
     }
 
     func append(_ data: Data) {
@@ -104,6 +108,7 @@ final class KeyboardPCMFile: @unchecked Sendable {
             }
             try? file.write(from: buffer)
             frames += AVAudioFramePosition(count)
+            do { try encoder?.append(buffer) } catch { encoder = nil }
         }
     }
 
@@ -112,6 +117,8 @@ final class KeyboardPCMFile: @unchecked Sendable {
     func close() -> AVAudioFramePosition {
         Self.writerQueue.sync {
             file = nil
+            if let ogg = try? encoder?.finish() { RecordingUploads.store(ogg, for: url) }
+            encoder = nil
             return frames
         }
     }
