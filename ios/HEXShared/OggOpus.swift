@@ -172,13 +172,15 @@ nonisolated final class OggOpusEncoder {
     }
 }
 
-/// The last in-keyboard dictation's Ogg Opus, encoded while it recorded, until its
-/// transcription takes it (`CloudTranscription`). One at most; a newer one replaces it.
+/// The last in-keyboard recording's Ogg Opus, encoded while it recorded, until its
+/// transcription takes it (`CloudTranscription`). One at most: every recording that closes
+/// replaces it, with nil when its encoder failed, so an earlier recording's audio never
+/// stands in for it.
 nonisolated enum RecordingUploads {
     private static let stored = OSAllocatedUnfairLock<(url: URL, ogg: Data)?>(initialState: nil)
 
-    static func store(_ ogg: Data, for recording: URL) {
-        stored.withLock { $0 = (recording, ogg) }
+    static func store(_ ogg: Data?, for recording: URL) {
+        stored.withLock { $0 = ogg.map { (recording, $0) } }
     }
 
     static func take(for recording: URL) -> Data? {

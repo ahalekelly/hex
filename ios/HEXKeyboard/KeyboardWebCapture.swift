@@ -2,6 +2,7 @@ import AVFAudio
 import Foundation
 import UIKit
 import WebKit
+import os
 
 /// What the page timed while starting (wall clock): the device list, the first
 /// getUserMedia, the stream kept (after a second one for the chosen microphone) and the
@@ -80,6 +81,7 @@ struct WarmStartTimeline {
 /// Retry and as the fallback when the encoder fails.
 final class KeyboardPCMFile: @unchecked Sendable {
     private static let writerQueue = DispatchQueue(label: "anomaly.hex.keyboard.pcm-writer", qos: .userInitiated)
+    private static let logger = Logger(subsystem: "anomaly.hex.mobile.keyboard", category: "opus")
     let url: URL
     private var file: AVAudioFile?
     private var encoder: OggOpusEncoder?
@@ -93,7 +95,11 @@ final class KeyboardPCMFile: @unchecked Sendable {
         }
         self.format = format
         file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true)
-        encoder = try? OggOpusEncoder(inputFormat: format)
+        do {
+            encoder = try OggOpusEncoder(inputFormat: format)
+        } catch {
+            Self.logger.error("Opus encoder didn't start, uploading from the WAV: \(error, privacy: .public)")
+        }
     }
 
     func append(_ data: Data) {
@@ -108,7 +114,12 @@ final class KeyboardPCMFile: @unchecked Sendable {
             }
             try? file.write(from: buffer)
             frames += AVAudioFramePosition(count)
-            do { try encoder?.append(buffer) } catch { encoder = nil }
+            do {
+                try encoder?.append(buffer)
+            } catch {
+                Self.logger.error("Opus encoding failed, uploading from the WAV: \(error, privacy: .public)")
+                encoder = nil
+            }
         }
     }
 
@@ -117,7 +128,13 @@ final class KeyboardPCMFile: @unchecked Sendable {
     func close() -> AVAudioFramePosition {
         Self.writerQueue.sync {
             file = nil
-            if let ogg = try? encoder?.finish() { RecordingUploads.store(ogg, for: url) }
+            var ogg: Data?
+            do {
+                ogg = try encoder?.finish()
+            } catch {
+                Self.logger.error("Opus encoder didn't finish, uploading from the WAV: \(error, privacy: .public)")
+            }
+            RecordingUploads.store(ogg, for: url)
             encoder = nil
             return frames
         }
