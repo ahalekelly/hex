@@ -2,6 +2,7 @@ import AVFAudio
 import Foundation
 import UIKit
 import WebKit
+import os
 
 /// What the page timed while starting (wall clock): the device list, the first
 /// getUserMedia, the stream kept (after a second one for the chosen microphone) and the
@@ -75,11 +76,15 @@ struct WarmStartTimeline {
     }
 }
 
-/// 16-bit mono PCM chunks from the page, written as a WAV file on a serial background queue.
+/// 16-bit mono PCM chunks from the page, written as a WAV file on a serial background queue
+/// and encoded as they arrive into the Ogg Opus upload (`RecordingUploads`). The WAV stays for
+/// Retry and as the fallback when the encoder fails.
 final class KeyboardPCMFile: @unchecked Sendable {
     private static let writerQueue = DispatchQueue(label: "anomaly.hex.keyboard.pcm-writer", qos: .userInitiated)
+    private static let logger = Logger(subsystem: "anomaly.hex.mobile.keyboard", category: "opus")
     let url: URL
     private var file: AVAudioFile?
+    private var encoder: OggOpusEncoder?
     private let format: AVAudioFormat
     private var frames: AVAudioFramePosition = 0
 
@@ -90,6 +95,11 @@ final class KeyboardPCMFile: @unchecked Sendable {
         }
         self.format = format
         file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true)
+        do {
+            encoder = try OggOpusEncoder(inputFormat: format)
+        } catch {
+            Self.logger.error("Opus encoder didn't start, uploading from the WAV: \(error, privacy: .public)")
+        }
     }
 
     func append(_ data: Data) {
@@ -104,6 +114,12 @@ final class KeyboardPCMFile: @unchecked Sendable {
             }
             try? file.write(from: buffer)
             frames += AVAudioFramePosition(count)
+            do {
+                try encoder?.append(buffer)
+            } catch {
+                Self.logger.error("Opus encoding failed, uploading from the WAV: \(error, privacy: .public)")
+                encoder = nil
+            }
         }
     }
 
@@ -112,6 +128,15 @@ final class KeyboardPCMFile: @unchecked Sendable {
     func close() -> AVAudioFramePosition {
         Self.writerQueue.sync {
             file = nil
+            var ogg: Data?
+            do {
+                // Nothing recorded has nothing to encode; the dictation ends as too short.
+                if frames > 0 { ogg = try encoder?.finish() }
+            } catch {
+                Self.logger.error("Opus encoder didn't finish, uploading from the WAV: \(error, privacy: .public)")
+            }
+            RecordingUploads.store(ogg, for: url)
+            encoder = nil
             return frames
         }
     }
@@ -330,6 +355,10 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         || (builtIn && inputs.find((d) => /iphone|ipad|built-in/i.test(d.label)));
       return found ? found.deviceId : null;
     }
+    // The input the last start opened, when it was the one asked for (by `label`, else the
+    // built-in one), so the next start for the same choice opens it without listing devices.
+    let remembered = null;
+    const wanted = (label, builtIn, opened) => label ? opened === label : (builtIn && /iphone|ipad|built-in/i.test(opened));
     const track = () => stream && stream.getAudioTracks()[0];
     // Tells the keyboard the context's state and the track's whenever either changes, so it
     // doesn't take an interrupted capture's silence for the end of the dictation.
@@ -402,16 +431,27 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
       let s = null, c = null;
       try {
         const choosing = !!label || builtIn;
-        let id = choosing && hasPermissionLabels ? await chosenMicrophone(label, builtIn) : null;
+        const choice = label + "|" + builtIn;
+        let id = choosing && remembered && remembered.choice === choice ? remembered.id : null;
+        if (choosing && !id && hasPermissionLabels) id = await chosenMicrophone(label, builtIn);
         if (stale()) return;
         const listed = Date.now();
-        s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
+        try {
+          s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
+        } catch (error) {
+          // The remembered input is gone: list the devices as a first start does.
+          if (!remembered || remembered.id !== id) throw error;
+          remembered = null;
+          id = await chosenMicrophone(label, builtIn);
+          if (stale()) return;
+          s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
+        }
         if (stale()) return release(s);
         hasPermissionLabels = true;
         const opened = Date.now();
         const openedTrack = s.getAudioTracks()[0];
         const openedLabel = (openedTrack && openedTrack.label) || "";
-        const alreadyMatches = label ? openedLabel === label : (builtIn && /iphone|ipad|built-in/i.test(openedLabel));
+        const alreadyMatches = wanted(label, builtIn, openedLabel);
         if (choosing && !id && !alreadyMatches) {
           id = await chosenMicrophone(label, builtIn);
           if (stale()) return release(s);
@@ -421,7 +461,9 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
             if (stale()) return release(s);
           }
         }
-        const finalDeviceId = id || (s.getAudioTracks()[0] && s.getAudioTracks()[0].getSettings().deviceId) || null;
+        const finalTrack = s.getAudioTracks()[0];
+        const finalDeviceId = id || (finalTrack && finalTrack.getSettings().deviceId) || null;
+        remembered = choosing && finalDeviceId && finalTrack && wanted(label, builtIn, finalTrack.label) ? { choice, id: finalDeviceId } : null;
         const mic = Date.now();
         try { c = new AudioContext({ sampleRate: 16000 }); } catch (e) { c = new AudioContext(); }
         await c.resume();
