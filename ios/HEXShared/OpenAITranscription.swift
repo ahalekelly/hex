@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 import Security
 
@@ -11,6 +12,7 @@ nonisolated enum OpenAITranscription {
         case rateLimited
         case offline
         case unavailable(status: Int?)
+        case tooLong
         case empty
 
         var errorDescription: String? {
@@ -29,6 +31,8 @@ nonisolated enum OpenAITranscription {
                 String(localized: "OpenAI couldn't transcribe that (HTTP \(status)). Try again.")
             case .unavailable(nil):
                 String(localized: "OpenAI couldn't transcribe that. Try again.")
+            case .tooLong:
+                String(localized: "That recording is too long for OpenAI. Try a shorter one.")
             case .empty:
                 String(localized: "No speech heard.")
             }
@@ -39,26 +43,38 @@ nonisolated enum OpenAITranscription {
 
     static let endpoint = URL(string: "https://api.openai.com/v1/audio/transcriptions")!
     static let model = "gpt-transcribe"
-    /// The ISO 639-1 codes `gpt-transcribe` takes in `languages[]`.
+    /// The language codes `gpt-transcribe` takes in `languages[]`; Chinese takes a regional
+    /// code instead (`zh-cn`, `zh-tw`, `zh-hk`).
     static let languages: Set<String> = [
         "ar", "bg", "ca", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "hi", "hr", "hu", "id",
         "it", "ja", "ko", "mk", "ms", "nl", "pl", "pt", "ro", "ru", "sk", "sv", "th", "tr", "uk", "ur",
-        "vi", "zh",
+        "vi", "yue",
     ]
+    /// What the upload is resampled to: 16-bit mono at 16 kHz fits 13 minutes in OpenAI's
+    /// 25 MB limit, where the keyboard's 48 kHz captures fit 4.
+    static let sampleRate: Double = 16_000
 
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForResource = 120
+        // Under the keyboard's transcription watchdog (`KeyboardJobWatchdog.transcription`, 120 s),
+        // which would end the dictation without a message.
+        configuration.timeoutIntervalForResource = 90
         return URLSession(configuration: configuration)
     }()
 
     /// The language picked in Settings › Dictation language, when OpenAI takes it; nil lets
     /// OpenAI detect the language (Automatic, or one it doesn't list).
     static func chosenLanguage(_ settings: LanguageSettings = LanguageSettings()) -> String? {
-        guard let picked = settings.dictationLanguage,
-              let code = Locale(identifier: picked).language.languageCode?.identifier,
-              languages.contains(code) else { return nil }
-        return code
+        guard let picked = settings.dictationLanguage else { return nil }
+        let language = Locale.Language(identifier: picked)
+        guard let code = language.languageCode?.identifier else { return nil }
+        guard code == "zh" else { return languages.contains(code) ? code : nil }
+        switch language.region?.identifier {
+        case "TW": return "zh-tw"
+        case "HK", "MO": return "zh-hk"
+        case nil where language.script == .hanTraditional: return "zh-tw"
+        default: return "zh-cn"
+        }
     }
 
     /// `hints` go to `keywords[]`: custom vocabulary and Learn how I type's meant words.
@@ -66,9 +82,14 @@ nonisolated enum OpenAITranscription {
         guard let key = try OpenAIKey.read() else { throw Failure.missingKey }
         let boundary = "hex-\(UUID().uuidString)"
         // Streamed from a file, so a long recording never sits in the keyboard's memory twice.
-        let body = FileManager.default.temporaryDirectory.appendingPathComponent("openai-\(UUID().uuidString).multipart")
-        defer { try? FileManager.default.removeItem(at: body) }
-        try writeBody(to: body, audio: audio, boundary: boundary, language: language, keywords: hints)
+        let speech = temporaryFile("wav")
+        let body = temporaryFile("multipart")
+        defer {
+            try? FileManager.default.removeItem(at: speech)
+            try? FileManager.default.removeItem(at: body)
+        }
+        try resample(audio, to: speech)
+        try writeBody(to: body, audio: speech, boundary: boundary, language: language, keywords: hints)
 
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -95,6 +116,7 @@ nonisolated enum OpenAITranscription {
     static func failure(forStatus status: Int) -> Failure? {
         switch status {
         case 200..<300: nil
+        case 413: .tooLong
         case 429: .rateLimited
         case 401, 402, 403: .rejectedKey
         default: .unavailable(status: status)
@@ -124,6 +146,47 @@ nonisolated enum OpenAITranscription {
 
     static func bodyTail(boundary: String) -> Data {
         Data("\r\n--\(boundary)--\r\n".utf8)
+    }
+
+    private static func temporaryFile(_ pathExtension: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("openai-\(UUID().uuidString).\(pathExtension)")
+    }
+
+    /// Writes `audio` as a 16-bit mono WAV at `sampleRate`, a chunk at a time.
+    static func resample(_ audio: URL, to output: URL) throws {
+        let input = try AVAudioFile(forReading: audio)
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate, channels: 1, interleaved: true),
+              let converter = AVAudioConverter(from: input.processingFormat, to: format),
+              let chunk = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 16_384),
+              let converted = AVAudioPCMBuffer(
+                  pcmFormat: format,
+                  frameCapacity: AVAudioFrameCount(16_384 * sampleRate / input.processingFormat.sampleRate) + 1_024
+              ) else { throw CocoaError(.featureUnsupported) }
+        let file = try AVAudioFile(forWriting: output, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true)
+        defer { file.close() }
+        while true {
+            var readError: Error?
+            var conversionError: NSError?
+            let status = converter.convert(to: converted, error: &conversionError) { _, inputStatus in
+                guard input.framePosition < input.length else {
+                    inputStatus.pointee = .endOfStream
+                    return nil
+                }
+                do {
+                    try input.read(into: chunk)
+                    inputStatus.pointee = .haveData
+                    return chunk
+                } catch {
+                    readError = error
+                    inputStatus.pointee = .endOfStream
+                    return nil
+                }
+            }
+            if let readError { throw readError }
+            if status == .error { throw conversionError ?? CocoaError(.featureUnsupported) }
+            if converted.frameLength > 0 { try file.write(from: converted) }
+            if status == .endOfStream { return }
+        }
     }
 
     private static func writeBody(to body: URL, audio: URL, boundary: String, language: String?, keywords: [String]) throws {
@@ -168,12 +231,15 @@ nonisolated enum OpenAIKey {
     }
 
     static func save(_ key: String) throws {
-        try remove()
-        var attributes = item
-        attributes[kSecValueData as String] = Data(key.utf8)
-        // The keyboard may dictate while the iPhone is locked (a Lock Screen reply).
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(attributes as CFDictionary, nil)
+        let value: [String: Any] = [
+            kSecValueData as String: Data(key.utf8),
+            // The keyboard may dictate while the iPhone is locked (a Lock Screen reply).
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(item as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(item.merging(value) { $1 } as CFDictionary, nil)
+        }
         guard status == errSecSuccess else { throw OpenAITranscription.Failure.keychain(status) }
     }
 
