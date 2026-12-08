@@ -62,7 +62,8 @@ struct OnboardingModel: Equatable {
         case .failed(let message): .failed(message)
         case .checking: .starting
         }
-        stage = Self.combine(app, keys)
+        // This fork dictates in the cloud: ready once the picked provider has a key.
+        stage = CloudTranscription.missingKey() == nil ? Self.combine(app, keys) : .starting
         downloads = dictation.engineDownloads
         keyboardDictates = keyboard.state == .ready
         let id: String
@@ -152,7 +153,7 @@ struct OnboardingView: View {
         ZStack {
             switch page {
             case .setup?:
-                OnboardingSetupPage(model: model, onRetry: retryModel) { go(to: .demo) }
+                OnboardingSetupPage { go(to: .demo) }
                     .transition(pageTransition)
             case .demo?:
                 OnboardingDemoPage(model: model) { go(to: .permissions) }
@@ -293,54 +294,56 @@ struct OnboardingView: View {
 
 // MARK: - Setting up Hex
 
-/// Page 1: the model downloads by itself from the start, and the page moves on to the demo
-/// after a beat. Only a failed start holds it, with Try again.
+/// Page 1: the transcription service and its key, which dictation can't work without, so
+/// Continue waits for one.
 private struct OnboardingSetupPage: View {
-    let model: OnboardingModel
-    let onRetry: () -> Void
     let onNext: () -> Void
+    @State private var hasKey = CloudTranscription.missingKey() == nil
+    @State private var provider = CloudTranscriptionSettings().provider
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 24)
-            VStack(spacing: 14) {
-                HexMarkView(size: 56)
-                    .padding(.bottom, 10)
-                    .onboardingStagger(0)
-                OnboardingTitle("Setting up Hex")
-                    .onboardingStagger(1)
-                HStack(spacing: 6) {
-                    Text(model.isReady ? "Ready" : model.downloads ? "Downloading" : "Preparing")
-                    OnboardingLanguageCapsule(language: model.language)
-                    Text("speech model")
-                }
-                .font(.body)
-                .foregroundStyle(HexTheme.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .onboardingStagger(2)
-
-                if case .failed(let message) = model.stage {
-                    OnboardingFailure(message: message, onRetry: onRetry)
-                        .padding(.top, 6)
-                    OnboardingQuietButton(title: "Continue", action: onNext)
-                } else {
-                    OnboardingProgressPill(model: model, large: true)
+            ScrollView {
+                VStack(spacing: 14) {
+                    HexMarkView(size: 56)
+                        .padding(.bottom, 10)
+                        .onboardingStagger(0)
+                    OnboardingTitle("Setting up Hex")
+                        .onboardingStagger(1)
+                    Text("Hex turns your voice into text with a transcription service, using your own key.")
+                        .font(.body)
+                        .foregroundStyle(HexTheme.textMuted)
+                        .multilineTextAlignment(.center)
+                        .onboardingStagger(2)
+                    CloudTranscriptionCard()
                         .padding(.top, 6)
                         .onboardingStagger(3)
+                    keyLink
+                        .font(.subheadline.weight(.medium))
+                        .onboardingStagger(3)
                 }
+                .padding(.vertical, 24)
             }
-            .frame(maxWidth: .infinity)
-            Spacer(minLength: 24)
+            .scrollDismissesKeyboard(.interactively)
+            OnboardingPrimaryButton(title: "Continue", enabled: hasKey, action: onNext)
+                .padding(.top, 8)
+                .onboardingStagger(4)
             OnboardingPrivacyLine()
-                .padding(.bottom, 16)
+                .padding(.vertical, 16)
                 .onboardingStagger(4)
         }
-        .task(id: model.isFailed) {
-            guard OnboardingFixture.autoAdvances, !model.isFailed else { return }
-            try? await Task.sleep(for: .seconds(2.6))
-            guard !Task.isCancelled else { return }
-            onNext()
+        .onReceive(NotificationCenter.default.publisher(for: .cloudTranscriptionChanged)) { _ in
+            hasKey = CloudTranscription.missingKey() == nil
+            provider = CloudTranscriptionSettings().provider
+        }
+    }
+
+    @ViewBuilder private var keyLink: some View {
+        switch provider {
+        case .openRouter:
+            Link("Get a key at openrouter.ai/keys", destination: URL(string: "https://openrouter.ai/keys")!)
+        case .mai:
+            Link("Create a Speech resource in the Azure portal", destination: URL(string: "https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices")!)
         }
     }
 }
