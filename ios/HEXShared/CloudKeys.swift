@@ -3,8 +3,8 @@ import Security
 
 /// The cloud service this fork transcribes with, picked in Settings › Dictation.
 nonisolated enum CloudProvider: String, CaseIterable, Sendable {
-    case mai
     case openRouter
+    case mai
 
     var name: String {
         switch self {
@@ -22,7 +22,7 @@ nonisolated struct CloudTranscriptionSettings {
     private let defaults = KeyboardBridge.sharedDefaults
 
     var provider: CloudProvider {
-        get { defaults?.string(forKey: Self.providerKey).flatMap(CloudProvider.init(rawValue:)) ?? .mai }
+        get { defaults?.string(forKey: Self.providerKey).flatMap(CloudProvider.init(rawValue:)) ?? .openRouter }
         nonmutating set { defaults?.set(newValue.rawValue, forKey: Self.providerKey) }
     }
 
