@@ -29,9 +29,10 @@ it on-device with Apple Speech, downloading the speech assets on first use
 keyboard on, with Parakeet on the Neural Engine in the keyboard's own process
 (`HEXKeyboard/KeyboardParakeet.swift`, below). With Full Access, the web view
 and its page load as the keyboard shows (unless memory is already short), without
-the microphone, so no orange dot shows until you dictate; the full keyboard's
-Hex key prepares only the page on touch-down. Capture starts when the tap or
-hold commits; sliding to the style menu never opens the microphone. Until the first
+the microphone, so no orange dot shows until you dictate. Capture starts at touch-down
+on the full keyboard's Hex key or the bar's Dictate, so the microphone opens while the
+touch becomes a tap or a hold; sliding to the style menu or a cancelled touch drops it,
+after the orange dot has shown and other audio has paused for a moment. Until the first
 real PCM audio buffer arrives, the keyboard shows a calm starting state
 (dim resting dots and a spinner in Done's spot, with ✕ active to cancel) and
 switches to active recording only once audio is flowing. iOS ends a keyboard that passes
