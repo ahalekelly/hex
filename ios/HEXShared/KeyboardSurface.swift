@@ -1300,7 +1300,7 @@ struct KeyboardSurfaceView: View {
             DispatchQueue.main.async {
                 guard pressBegan else { return }
                 holdTimer?.cancel()
-                hold.cancel()
+                if hold.cancel() == .abandon { model.onHexKeyAbandon?() }
                 pressBegan = false
             }
         }
@@ -1321,6 +1321,8 @@ struct KeyboardSurfaceView: View {
                 guard pressBegan else {
                     pressBegan = true
                     holdTookPress = false
+                    // In-keyboard dictation opens the microphone now; a slide drops it.
+                    model.onHexKeyPress?(Date().timeIntervalSince1970)
                     guard canHoldToTalk else { return }
                     hold.touchDown(at: value.startLocation)
                     holdTimer?.cancel()
@@ -1342,7 +1344,9 @@ struct KeyboardSurfaceView: View {
                 holdTimer?.cancel()
                 holdTimer = nil
                 pressBegan = false
-                if hold.touchUp() == .release {
+                let output = hold.touchUp()
+                if output == .releaseMenu { model.onHexKeyAbandon?() }
+                if output == .release {
                     model.onStopTap?()
                     // After the button's own touch-up action, which this press must not repeat.
                     DispatchQueue.main.async { holdTookPress = false }
