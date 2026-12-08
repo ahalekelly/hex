@@ -17,8 +17,8 @@ the area you touch is the spec for it.
 
 This fork (Hex Cloud) dictates only in the cloud, with your own key for one of two services, picked in Settings › Dictation:
 
+- **OpenRouter** (the default), with any of its transcription models that keep no data, picked in the same card; the default model is Qwen3-ASR 1.7B.
 - **MAI-Transcribe** (Microsoft's MAI-Transcribe-2.5 on Azure Speech, West US 2). Add a paid (S0) key and, optionally, a free (F0) key. Hex tries the free key first; once Azure says its monthly minutes are used up, Hex skips it until they refill and uses the paid key.
-- **OpenRouter**, with any of its transcription models that keep no data, picked in the same card. The default is Qwen3-ASR 1.7B.
 
 Hex keeps keys in the keychain the keyboard shares. The keyboard encodes each recording as Ogg Opus (24 kb/s) while you speak, sends it, and deletes it once transcribed. Custom vocabulary goes to MAI as a phrase list. A language picked in Settings › Dictation language goes to OpenRouter as the language; on Automatic, Hex formats and translates in the language the service heard, or the keyboard's when it doesn't say. Styles, cleanup, word replacements and translation run on the transcript as usual.
 
