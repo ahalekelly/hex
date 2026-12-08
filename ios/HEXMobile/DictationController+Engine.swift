@@ -236,7 +236,7 @@ extension DictationController {
         let hexModel: KeyboardParakeetPlan.Model? = switch engine {
         case .parakeetV2: .parakeetV2
         case .parakeetUltra: .parakeetUltra
-        case .undecided, .appleSpeech, .onDeviceRecognizer, .cohereNano: nil
+        case .undecided, .appleSpeech, .onDeviceRecognizer, .cohereNano, .cloud: nil
         }
         guard let removed = SpeechModelChoice.unpicked(
             picked: .current,
