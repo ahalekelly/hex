@@ -1,0 +1,39 @@
+name: Fork release
+
+# Builds an ad hoc IPA of each main for Adrian's iPhone and publishes it as the release
+# fork-ios-<version>-<build> with the single asset Hex.ipa. The build, its CFBundleVersion, is the run
+# number plus 10000, so it never equals a local build's (project.yml's 1), which the Mac would take for it.
+on:
+  push:
+    branches: [main]
+
+concurrency: fork-release
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - id: build
+        run: echo "number=$((10000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/fork-ios-export
+        with:
+          build: ${{ steps.build.outputs.number }}
+          method: release-testing
+          destination: export
+          dist-cert-p12: ${{ secrets.DIST_CERT_P12 }}
+          dist-cert-password: ${{ secrets.DIST_CERT_PASSWORD }}
+          asc-key-p8: ${{ secrets.ASC_KEY_P8 }}
+      - name: Publish the IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^ *MARKETING_VERSION: *//p' ios/project.yml | head -1)
+          tag="fork-ios-$version-${{ steps.build.outputs.number }}"
+          mv "$RUNNER_TEMP"/export/*.ipa "$RUNNER_TEMP/Hex.ipa"
+          gh release create "$tag" "$RUNNER_TEMP/Hex.ipa" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Hex $tag" --notes "Ad hoc build of $GITHUB_SHA for Adrian's iPhone." --latest=false

@@ -1,0 +1,27 @@
+name: Fork TestFlight
+
+# Uploads a release's commit to TestFlight: dispatch it on a fork-ios-* tag. Its build number is this
+# workflow's run number, so uploading the same tag again (to beat TestFlight's 90-day expiry) rises.
+run-name: Fork TestFlight ${{ github.ref_name }}
+on:
+  workflow_dispatch:
+
+concurrency: fork-testflight
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/fork-ios-export
+        with:
+          build: ${{ github.run_number }}
+          method: app-store-connect
+          destination: upload
+          dist-cert-p12: ${{ secrets.DIST_CERT_P12 }}
+          dist-cert-password: ${{ secrets.DIST_CERT_PASSWORD }}
+          asc-key-p8: ${{ secrets.ASC_KEY_P8 }}
