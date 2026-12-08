@@ -63,7 +63,7 @@ chosen (the dictation bar types only spaces and line breaks). Dictation needs
 Full Access (Hex's App Group and the microphone): tapping the Hex key, or
 sliding for its menu, shows for 8 s in the suggestion strip "Allow Full
 Access to dictate" and "Settings › Apps › Hex › Keyboards", with an **Open
-Hex** chip (`hex-dictation://keyboard/setup`) that opens the app's setup
+Hex** chip (`akelly-hex://keyboard/setup`) that opens the app's setup
 sheet. Nothing else opens Hex without Full Access, and the strip shows no
 notice until the Hex key is tapped.
 
@@ -96,7 +96,7 @@ the `UIApplication` at the end of its responder chain
 ## Cold start (before iOS 26)
 
 Tapping **Dictate** opens the containing app
-(`hex-dictation://keyboard/record?...`) with a 10-second
+(`akelly-hex://keyboard/record?...`) with a 10-second
 handoff window and starts recording. Hex never opens another app: the
 handoff screen shows a quiet "Swipe bar to return" cue over the home
 indicator, and you swipe back to the app you were typing in. The text goes in
