@@ -59,6 +59,11 @@ nonisolated enum KeyboardDictationBlock: Equatable, Sendable {
     case memory
     /// Hex's own speech model isn't set up, and the keyboard can't dictate by itself.
     case setUp
+    /// A transcription failed for a reason that may pass, and its recording is kept
+    /// (`KeyboardKeptRecording`): what failed, with Retry instead of Open Hex.
+    case retry(message: String)
+    /// The cloud provider picked in Hex has no key: Open Hex opens Settings › Dictation.
+    case needsKey(provider: String)
 
     var line: String {
         switch self {
@@ -70,13 +75,25 @@ nonisolated enum KeyboardDictationBlock: Equatable, Sendable {
             String(localized: "Not enough memory to dictate here")
         case .setUp:
             String(localized: "Finish setting up Hex to dictate")
+        case .retry(let message):
+            message
+        case .needsKey(let provider):
+            String(localized: "Add your \(provider) key in Hex to dictate")
         }
     }
 
     /// Whether the line offers Open Hex: where Hex can do what it says.
     var opensHex: Bool {
-        if case .languageUnavailable = self { return false }
-        return true
+        switch self {
+        case .languageUnavailable, .retry: false
+        case .speechModel, .memory, .setUp, .needsKey: true
+        }
+    }
+
+    /// The line's chip: Open Hex, Retry, or none.
+    var action: String? {
+        if case .retry = self { return String(localized: "Retry") }
+        return opensHex ? String(localized: "Open Hex") : nil
     }
 
     /// What a dictation tap on `route` says instead of dictating, or nil where it dictates (or
@@ -153,6 +170,8 @@ final class KeyboardViewModel: ObservableObject {
     let liveText = LiveDictationText()
 
     @Published var hasFullAccess = true
+    /// No connection while the keyboard records (`KeyboardConnectivity`): the bar says so.
+    @Published var isOffline = false
     @Published var needsGlobeKey = true
     /// The bar's return key for the field's type, as the full keyboard's, and whether it's on.
     @Published var returnKey = ReturnKeyStyle(.default)
@@ -249,6 +268,8 @@ final class KeyboardViewModel: ObservableObject {
         dictationBlockWork?.cancel()
         dictationBlock = block
         UIAccessibility.post(notification: .announcement, argument: block.line)
+        // Retry stays until it is used, put away, or the keyboard hides.
+        if case .retry = block { return }
         dictationBlockWork = Task { [weak self] in
             try? await Task.sleep(for: Self.dictationBlockDuration)
             guard !Task.isCancelled else { return }
@@ -256,7 +277,14 @@ final class KeyboardViewModel: ObservableObject {
         }
     }
 
+    /// ✕, or a route that dictates here: a Retry line's recording goes with it.
     func dismissDictationBlock() {
+        if case .retry = dictationBlock { KeyboardKeptRecording.discard() }
+        hideDictationBlock()
+    }
+
+    /// The keyboard hiding: a Retry line's recording stays for the next keyboard.
+    func hideDictationBlock() {
         dictationBlockWork?.cancel()
         dictationBlockWork = nil
         if dictationBlock != nil { dictationBlock = nil }
@@ -269,8 +297,20 @@ final class KeyboardViewModel: ObservableObject {
         if was == true, reason == .speechModel, let block = routeDictationBlock { showDictationBlock(block) }
     }
 
-    /// The line's Open Hex: the one way a dictation the keyboard can't take goes to Hex.
+    /// The line's chip. Open Hex: the one way a dictation the keyboard can't take goes to Hex.
+    /// Retry: sends the kept recording again.
     func openHexForDictationBlock() {
+        if case .retry = dictationBlock {
+            hideDictationBlock()
+            onRetryDictation?()
+            return
+        }
+        if case .needsKey = dictationBlock {
+            dismissDictationBlock()
+            // Settings › Dictation, where the keys are.
+            onOpenURL?(KeyboardLaunchRequest.translationSettings.url)
+            return
+        }
         guard dictationBlock?.opensHex != false else { return }
         dismissDictationBlock()
         onOpenURL?(coldStartURL)
@@ -335,11 +375,13 @@ final class KeyboardViewModel: ObservableObject {
 
     var onDictateTap: (() -> Void)?
     var onLocalDictateTap: (() -> Void)?
-    /// The finger landed on the full keyboard's Hex key (wall clock), before it is a tap,
-    /// a hold or a slide.
+    /// The finger landed on the full keyboard's Hex key or the bar's Dictate (wall clock),
+    /// before it is a tap, a hold or a slide.
     var onHexKeyPress: ((TimeInterval) -> Void)?
     /// That press became a slide (the style menu) or was cancelled before it was a tap or a hold.
     var onHexKeyAbandon: (() -> Void)?
+    /// A Retry line's chip (`KeyboardDictationBlock.retry`).
+    var onRetryDictation: (() -> Void)?
     var onStopTap: (() -> Void)?
     var onCancelTap: (() -> Void)?
     var onStyleSelected: ((DictationStyle) -> Void)?
