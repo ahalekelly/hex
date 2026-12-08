@@ -204,7 +204,7 @@ struct OnboardingFailure: View {
 /// The lock line under Setting up Hex and the permissions.
 struct OnboardingPrivacyLine: View {
     var body: some View {
-        Label("Your voice never leaves this iPhone.", systemImage: "lock")
+        Label("Hex sends your voice to OpenAI to transcribe it.", systemImage: "cloud")
             .font(.subheadline)
             .foregroundStyle(HexTheme.textMuted)
             .multilineTextAlignment(.center)
