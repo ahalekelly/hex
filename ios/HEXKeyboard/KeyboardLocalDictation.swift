@@ -18,6 +18,8 @@ final class KeyboardLocalDictation {
         let document: UUID?
         var preferences: DictationPipeline.Preferences
         var interrupted = false
+        /// A retried kept recording's first failure (`KeyboardKeptRecording.at`).
+        var keptSince: TimeInterval?
         /// The finished recording's file name and length, once it stopped.
         var recording: (fileName: String, seconds: TimeInterval)?
         /// Where the recording stopped when the keyboard closed during it.
@@ -539,7 +541,9 @@ final class KeyboardLocalDictation {
         guard #available(iOS 26.0, *), !isActive, let kept = KeyboardKeptRecording.take() else { return }
         KeyboardProbeLog.shared.write("retrying a kept recording: \(String(format: "%.1f", kept.seconds)) s")
         let preferences = DictationPipeline.Preferences.current(style: KeyboardBridge().style, corrections: corrections())
-        transcribe(Job(id: UUID().uuidString, document: currentDocument(), preferences: preferences), url: kept.url, seconds: kept.seconds)
+        let job = Job(id: UUID().uuidString, document: currentDocument(), preferences: preferences)
+        job.keptSince = kept.at
+        transcribe(job, url: kept.url, seconds: kept.seconds)
     }
 
     /// Touch-down on the Hex key or Dictate: capture starts now, unseen, so the microphone
@@ -1231,7 +1235,10 @@ final class KeyboardLocalDictation {
                 let failure = error as? CloudTranscriptionFailure
                 let kept = !job.interrupted && !Task.isCancelled && failure?.isWorthRetrying == true
                 if kept {
-                    KeyboardKeptRecording.keep(url, seconds: seconds, message: message, offline: failure?.isOffline == true)
+                    KeyboardKeptRecording.keep(
+                        url, seconds: seconds, message: message, offline: failure?.isOffline == true,
+                        document: job.document, since: job.keptSince ?? Date().timeIntervalSince1970
+                    )
                 } else if !(job.interrupted && Task.isCancelled) {
                     // Given up on with the keyboard gone, its recording waits for the next keyboard.
                     try? FileManager.default.removeItem(at: url)

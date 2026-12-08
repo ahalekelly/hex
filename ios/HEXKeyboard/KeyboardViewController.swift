@@ -165,7 +165,7 @@ final class KeyboardViewController: UIInputViewController {
         fullKeyboard?.prepareForField()
         isShown = true
         if let kept = KeyboardKeptRecording.pending {
-            if kept.offline, connectivity.isOnline == true {
+            if resendsByItself(kept) {
                 localDictation.retryKeptRecording()
             } else {
                 viewModel.showDictationBlock(.retry(message: kept.message))
@@ -1418,9 +1418,15 @@ final class KeyboardViewController: UIInputViewController {
     /// failure goes again by itself.
     private func connectivityChanged(_ online: Bool) {
         viewModel.isOffline = !online
-        guard online, isShown, KeyboardKeptRecording.pending?.offline == true, !localDictation.isActive else { return }
-        viewModel.hideDictationBlock()
+        guard isShown, let kept = KeyboardKeptRecording.pending, resendsByItself(kept), !localDictation.isActive else { return }
+        if case .retry = viewModel.dictationBlock { viewModel.hideDictationBlock() }
         localDictation.retryKeptRecording()
+    }
+
+    /// An offline failure goes again unasked once online, but only into the field it was
+    /// recorded in; anywhere else it waits for Retry, so it can't land in another app.
+    private func resendsByItself(_ kept: KeyboardKeptRecording) -> Bool {
+        kept.offline && connectivity.isOnline == true && kept.document != nil && kept.document == currentDocument
     }
 
     /// Records the Hex key's (or Dictate's) touch-down timestamp and starts in-keyboard capture
