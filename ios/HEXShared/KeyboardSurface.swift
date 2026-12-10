@@ -675,7 +675,7 @@ struct KeyboardSurfaceView: View {
     /// and ✕, which puts the note away. A tap on the words does nothing.
     private func noteActions(_ note: BarNote, palette p: KeyboardChromePalette) -> some View {
         HStack(spacing: 6) {
-            if note == .translation || model.dictationBlock?.opensHex == true {
+            if note == .translation || model.dictationBlock?.action != nil {
                 openHexChip(note, palette: p)
             }
 
@@ -708,7 +708,7 @@ struct KeyboardSurfaceView: View {
             case .dictationBlock: model.openHexForDictationBlock()
             }
         } label: {
-            Text("Open Hex")
+            Text(note == .translation ? String(localized: "Open Hex") : model.dictationBlock?.action ?? "")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(p.textBase)
                 .lineLimit(1)
@@ -812,6 +812,13 @@ struct KeyboardSurfaceView: View {
             HStack(spacing: 6) {
                 HexStatusDot(color: HexTheme.danger, size: 6.5)
                 KeyboardRecordingClockText(clock: model.clock, color: p.textBase)
+                if model.isOffline {
+                    Text("Offline: sends when back online")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(p.textMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             .hexTrayReveal(slot == .recording, reduceMotion: reduceMotion, offsetY: 2)
 
@@ -1315,7 +1322,7 @@ struct KeyboardSurfaceView: View {
             DispatchQueue.main.async {
                 guard pressBegan else { return }
                 holdTimer?.cancel()
-                hold.cancel()
+                if hold.cancel() == .abandon { model.onHexKeyAbandon?() }
                 pressBegan = false
             }
         }
@@ -1336,6 +1343,8 @@ struct KeyboardSurfaceView: View {
                 guard pressBegan else {
                     pressBegan = true
                     holdTookPress = false
+                    // In-keyboard dictation opens the microphone now; a slide drops it.
+                    model.onHexKeyPress?(Date().timeIntervalSince1970)
                     guard canHoldToTalk else { return }
                     hold.touchDown(at: value.startLocation)
                     holdTimer?.cancel()
@@ -1357,7 +1366,9 @@ struct KeyboardSurfaceView: View {
                 holdTimer?.cancel()
                 holdTimer = nil
                 pressBegan = false
-                if hold.touchUp() == .release {
+                let output = hold.touchUp()
+                if output == .releaseMenu { model.onHexKeyAbandon?() }
+                if output == .release {
                     model.onStopTap?()
                     // After the button's own touch-up action, which this press must not repeat.
                     DispatchQueue.main.async { holdTookPress = false }
