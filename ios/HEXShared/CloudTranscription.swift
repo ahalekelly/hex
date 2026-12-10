@@ -149,7 +149,14 @@ nonisolated enum CloudTranscription {
     /// online; any other network failure (a timeout, TLS, a captive portal) is the provider's.
     static func send(_ request: URLRequest, body: URL, provider: CloudProvider) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (data, response) = try await session.upload(for: request, fromFile: body)
+            let (data, response): (Data, URLResponse)
+            do {
+                (data, response) = try await session.upload(for: request, fromFile: body)
+            } catch URLError.networkConnectionLost {
+                // A reused connection the provider closed while idle fails at once, and URLSession
+                // never resends a POST; a fresh connection goes through.
+                (data, response) = try await session.upload(for: request, fromFile: body)
+            }
             guard let http = response as? HTTPURLResponse else { throw CloudTranscriptionFailure.unavailable(provider, status: nil) }
             return (data, http)
         } catch let error as URLError {
