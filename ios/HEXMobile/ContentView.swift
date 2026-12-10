@@ -385,6 +385,9 @@ struct ContentView: View {
     }
 
     /// A wide window's other column: the four pages and the links below them.
+    private static let appVersion = ReviewPrompt.currentAppVersion
+    private static let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+
     private var homeLinksColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
             // Labs › Meetings; one under way stays in reach with the switch off.
@@ -490,6 +493,12 @@ struct ContentView: View {
                     AcknowledgementsView()
                 }
             }
+
+            Text("Version \(Self.appVersion) (\(Self.appBuild))")
+                .font(.footnote)
+                .foregroundStyle(HexTheme.textMuted)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity)
         }
     }
 
