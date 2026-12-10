@@ -93,7 +93,7 @@ is typed, read or logged beyond what Hex already skipped. When iOS prompts
 Allow Paste (read ≥ 0.3 s) or refuses a paste read, the strip shows a
 tappable two-line notice (`Paste without asking` / `Paste from Other Apps ›
 Allow` with a **Settings** chip that routes through
-`hex-dictation://keyboard/paste-settings` straight into `Settings › Apps ›
+`akelly-hex://keyboard/paste-settings` straight into `Settings › Apps ›
 Hex`), and Hex records `keyboard.clipboard.allowPastePrompted` in the App
 Group so Home, Settings › Keyboard, and Setup surface the same one-tap Open
 Settings banner once iOS has created that row. A later fast cross-app paste
