@@ -1,5 +1,6 @@
 import Metal
 import QuartzCore
+import simd
 import SwiftUI
 import UIKit
 
@@ -463,14 +464,18 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
             head = (head + 1) % DotScopeSimulation.historyCount
         }
 
-        func past(delay: Float, channel: Int) -> Float {
+        /// The amplitude and its four bands `delay` seconds ago.
+        func past(delay: Float) -> (amplitude: Float, bands: SIMD4<Float>) {
             let count = DotScopeSimulation.historyCount
             let d = min(delay / DotScopeSimulation.stepDt, Float(count - 2))
             let i = Int(floor(d))
             let k = d - Float(i)
             let a = (head + 2 * count - 1 - i) % count
             let b = (a + count - 1) % count
-            return history[a * 5 + channel] * (1.0 - k) + history[b * 5 + channel] * k
+            func at(_ channel: Int) -> Float {
+                history[a * 5 + channel] * (1.0 - k) + history[b * 5 + channel] * k
+            }
+            return (at(0), SIMD4(at(1), at(2), at(3), at(4)))
         }
     }
 
@@ -497,16 +502,13 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
 
     private(set) var columns: Int = 0
     private(set) var rows: Int = 0
-    private var head0: [Float] = []
-    private var head1: [Float] = []
-    private var tail0: [Float] = []
-    private var tail1: [Float] = []
     private var ys0: [Float] = []
     private var ys1: [Float] = []
     private var bright0: [Float] = []
     private var bright1: [Float] = []
-    private(set) var dots: [SIMD2<Float>] = []
-    private(set) var packedDots: [SIMD2<UInt16>] = []
+    private var field = Field()
+    var dots: [SIMD2<Float>] { field.dots }
+    var packedDots: [SIMD2<UInt16>] { field.packedDots }
 
     private var grid: Float = 0
     private var widthSpring = DotSpring(at: startWidth)
@@ -732,18 +734,12 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
         guard cols != columns || rws != rows else { return }
         columns = cols
         rows = rws
-        let dotCount = cols * rws
         let sampleCount = (cols - 1) * Self.samplesPerColumn + 1
-        head0 = Array(repeating: 0, count: dotCount)
-        head1 = Array(repeating: 0, count: dotCount)
-        tail0 = Array(repeating: 0, count: dotCount)
-        tail1 = Array(repeating: 0, count: dotCount)
         ys0 = Array(repeating: 0, count: sampleCount)
-        ys1 = Array(repeating: 0, count: sampleCount)
-        bright0 = Array(repeating: 0, count: sampleCount)
-        bright1 = Array(repeating: 0, count: sampleCount)
-        dots = Array(repeating: .zero, count: dotCount)
-        packedDots = Array(repeating: .zero, count: dotCount)
+        ys1 = ys0
+        bright0 = ys0
+        bright1 = ys0
+        field = Field(dotCount: cols * rws)
     }
 
     private var workPeriod: Float {
@@ -1031,12 +1027,12 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
                 )
                 let reach = 1.0 - reachAttenuation * Self.smoothstep(reachInner, max(reachInner + 1.0, halfWidth), own)
                 let delay = own / tuning.historySpeed
-                let a = trace.past(delay: delay, channel: 0)
+                let (a, bands) = trace.past(delay: delay)
                 var spread: Float = 0
-                spread += trace.past(delay: delay, channel: 1) * sin(Self.tau * sf.0 * xn - p[0])
-                spread += trace.past(delay: delay, channel: 2) * sin(Self.tau * sf.1 * xn - p[1])
-                spread += trace.past(delay: delay, channel: 3) * sin(Self.tau * sf.2 * xn - p[2])
-                spread += trace.past(delay: delay, channel: 4) * sin(Self.tau * sf.3 * xn - p[3])
+                spread += bands[0] * sin(Self.tau * sf.0 * xn - p[0])
+                spread += bands[1] * sin(Self.tau * sf.1 * xn - p[1])
+                spread += bands[2] * sin(Self.tau * sf.2 * xn - p[2])
+                spread += bands[3] * sin(Self.tau * sf.3 * xn - p[3])
 
                 let helix = (rest + swell + half * 0.55 * a * reach)
                     * sin(Self.tau * tuning.helixCycles * xn - carrier)
@@ -1057,66 +1053,118 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
         fillSamples(trace: traces.0, sign: 1.0, ys: &ys0, brightness: &bright0)
         fillSamples(trace: traces.1, sign: -1.0, ys: &ys1, brightness: &bright1)
 
-        let headKeep = exp(-hb / max(1e-4, Self.phosphorHead * scanDecay))
-        let tailKeep = exp(-hb / max(1e-4, tuning.phosphor * scanDecay))
-        let dx = 1.0 / Float(sub)
-        let dx2 = dx * dx
+        field.light(
+            traces: ((ys0, bright0), (ys1, bright1)),
+            columns: cols,
+            rows: rws,
+            samplesPerColumn: sub,
+            headKeep: exp(-hb / max(1e-4, Self.phosphorHead * scanDecay)),
+            tailKeep: exp(-hb / max(1e-4, tuning.phosphor * scanDecay)),
+            scanTail: scanTail
+        )
+    }
 
-        for i in 0..<cols {
-            let s0 = max(0, i - 3) * sub
-            let s1 = min(sampleCount - 1, (i + 3) * sub)
-            let fi = Float(i)
-            for j in 0..<rws {
-                let fj = Float(j)
-                let n = j * cols + i
+    /// Each dot's phosphor and the lit grid. One struct so `light` reaches them through
+    /// `inout self`: a class property touched per dot pays a dynamic exclusivity check, which
+    /// cost more than the lighting itself.
+    private struct Field {
+        var head0: [Float] = []
+        var head1: [Float] = []
+        var tail0: [Float] = []
+        var tail1: [Float] = []
+        var dots: [SIMD2<Float>] = []
+        var packedDots: [SIMD2<UInt16>] = []
 
-                func traceLight(
-                    ys: [Float],
-                    bright: [Float],
-                    headArr: inout [Float],
-                    tailArr: inout [Float]
-                ) -> (instant: Float, light: Float) {
-                    var best = Float.greatestFiniteMagnitude
-                    var nearest = i * sub
-                    for s in s0..<s1 {
-                        let ay = ys[s]
-                        let dy = ys[s + 1] - ay
-                        let px = fi - Float(s) * dx
-                        let py = fj - ay
-                        let t = min(1.0, max(0.0, (px * dx + py * dy) / (dx2 + dy * dy)))
-                        let ex = px - t * dx
-                        let ey = py - t * dy
-                        let d2 = ex * ex + ey * ey
-                        if d2 < best {
-                            best = d2
-                            nearest = s
+        init() {}
+
+        init(dotCount: Int) {
+            head0 = Array(repeating: 0, count: dotCount)
+            head1 = head0
+            tail0 = head0
+            tail1 = head0
+            dots = Array(repeating: .zero, count: dotCount)
+            packedDots = Array(repeating: .zero, count: dotCount)
+        }
+
+        private static let lanes = SIMD8<Float>(0, 1, 2, 3, 4, 5, 6, 7)
+
+        /// Lights each dot by its distance to the nearest segment of each trace within three
+        /// columns, eight rows at a time. Each lane does the scalar arithmetic in the same order,
+        /// so for finite samples the frame is bit-for-bit what one dot at a time computes.
+        /// `traces` holds each trace's sample heights and brightness.
+        mutating func light(
+            traces: (([Float], [Float]), ([Float], [Float])),
+            columns cols: Int,
+            rows rws: Int,
+            samplesPerColumn sub: Int,
+            headKeep: Float,
+            tailKeep: Float,
+            scanTail: Float
+        ) {
+            let ((ys0, bright0), (ys1, bright1)) = traces
+            let sampleCount = ys0.count
+            let dx = 1.0 / Float(sub)
+            let dx2 = dx * dx
+            for i in 0..<cols {
+                let s0 = max(0, i - 3) * sub
+                let s1 = min(sampleCount - 1, (i + 3) * sub)
+                let fi = Float(i)
+                for j0 in stride(from: 0, to: rws, by: 8) {
+                    let fj = SIMD8<Float>(repeating: Float(j0)) + Self.lanes
+                    let near0 = Self.nearest(ys0, from: s0, to: s1, start: i * sub, x: fi, rows: fj, dx: dx, dx2: dx2)
+                    let near1 = Self.nearest(ys1, from: s0, to: s1, start: i * sub, x: fi, rows: fj, dx: dx, dx2: dx2)
+                    for lane in 0..<min(8, rws - j0) {
+                        let n = (j0 + lane) * cols + i
+
+                        func trace(_ near: (best: SIMD8<Float>, index: SIMD8<Int32>), _ bright: [Float], _ head: inout Float, _ tail: inout Float) -> (instant: Float, light: Float) {
+                            let best = near.best[lane]
+                            let b = bright[Int(near.index[lane])]
+                            let onBeam = exp(-best / 0.25)
+                            let instant = min(1.2, onBeam + 0.5 * exp(-sqrt(best) / 0.8)) * b
+                            let core = onBeam * b
+                            head = max(head * headKeep, core)
+                            tail = max(tail * tailKeep, core)
+                            return (instant, max(instant, max(head, 0.55 * scanTail * tail)))
                         }
+
+                        let t0 = trace(near0, bright0, &head0[n], &tail0[n])
+                        let t1 = trace(near1, bright1, &head1[n], &tail1[n])
+                        let nowSum = t0.instant + t1.instant
+                        let totalSum = t0.light + t1.light
+                        let power = min(1.0, max(0.0, 1.0 - (1.0 - min(1.0, t0.light)) * (1.0 - min(1.0, t1.light))))
+                        let fresh = min(1.0, max(0.0, nowSum / max(totalSum, 1e-4)))
+
+                        dots[n] = SIMD2<Float>(power, fresh)
+                        packedDots[n] = SIMD2<UInt16>(
+                            UInt16((power * 65535.0).rounded()),
+                            UInt16((fresh * 65535.0).rounded())
+                        )
                     }
-                    let b = bright[nearest]
-                    let onBeam = exp(-best / 0.25)
-                    let instant = min(1.2, onBeam + 0.5 * exp(-sqrt(best) / 0.8)) * b
-                    let core = onBeam * b
-                    let nextHead = max(headArr[n] * headKeep, core)
-                    let nextTail = max(tailArr[n] * tailKeep, core)
-                    headArr[n] = nextHead
-                    tailArr[n] = nextTail
-                    let light = max(instant, max(nextHead, 0.55 * scanTail * nextTail))
-                    return (instant, light)
                 }
-
-                let t0 = traceLight(ys: ys0, bright: bright0, headArr: &head0, tailArr: &tail0)
-                let t1 = traceLight(ys: ys1, bright: bright1, headArr: &head1, tailArr: &tail1)
-                let nowSum = t0.instant + t1.instant
-                let totalSum = t0.light + t1.light
-                let power = min(1.0, max(0.0, 1.0 - (1.0 - min(1.0, t0.light)) * (1.0 - min(1.0, t1.light))))
-                let fresh = min(1.0, max(0.0, nowSum / max(totalSum, 1e-4)))
-
-                dots[n] = SIMD2<Float>(power, fresh)
-                packedDots[n] = SIMD2<UInt16>(
-                    UInt16((power * 65535.0).rounded()),
-                    UInt16((fresh * 65535.0).rounded())
-                )
             }
+        }
+
+        /// The squared distance from each of eight rows in column `x` to the nearest segment of
+        /// `ys` in `s0..<s1`, and that segment's first sample (`start` when the range is empty).
+        private static func nearest(
+            _ ys: [Float], from s0: Int, to s1: Int, start: Int, x fi: Float, rows fj: SIMD8<Float>, dx: Float, dx2: Float
+        ) -> (best: SIMD8<Float>, index: SIMD8<Int32>) {
+            var best = SIMD8<Float>(repeating: .greatestFiniteMagnitude)
+            var index = SIMD8<Int32>(repeating: Int32(start))
+            for s in s0..<s1 {
+                let ay = ys[s]
+                let dy = ys[s + 1] - ay
+                let px = fi - Float(s) * dx
+                let py = fj - ay
+                let t = simd_clamp((px * dx + py * dy) / (dx2 + dy * dy), SIMD8(repeating: 0), SIMD8(repeating: 1))
+                let ex = px - t * dx
+                let ey = py - t * dy
+                let d2 = ex * ex + ey * ey
+                let closer = d2 .< best
+                best.replace(with: d2, where: closer)
+                index.replace(with: Int32(s), where: closer)
+            }
+            return (best, index)
         }
     }
 }
