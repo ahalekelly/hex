@@ -612,6 +612,7 @@ final class KeyboardLocalDictation {
             fail("Allow the microphone in Hex first")
             return nil
         }
+        CloudTranscription.connect()
         let jobID = UUID().uuidString
         let requestedAt = Date()
         let requestedTime = requestedAt.timeIntervalSince1970
