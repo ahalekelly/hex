@@ -9,6 +9,7 @@ final class KeyboardViewController: UIInputViewController {
     private let localDictation = KeyboardLocalDictation()
     private let connectivity = KeyboardConnectivity()
     private var pollTimer: Timer?
+    private var memoryReportTimer: Timer?
     private var coldStartJobID = UUID().uuidString
     private var lastURLRefreshBucket: Int = 0
     private var lastFullAccessReport: KeyboardFullAccessReport?
@@ -191,6 +192,13 @@ final class KeyboardViewController: UIInputViewController {
         // dictation, by these.
         bridge.recordKeyboardShown(at: Date().timeIntervalSince1970)
         scheduleLaunchWork()
+        let memoryReports = KeyboardMemoryReports()
+        memoryReports.recordProcess()
+        memoryReports.sendIfDue()
+        memoryReportTimer?.invalidate()
+        memoryReportTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            KeyboardMemoryReports().recordProcess()
+        }
     }
 
     /// The work a keyboard needs only once its keys are up waits for its first frame
@@ -293,6 +301,9 @@ final class KeyboardViewController: UIInputViewController {
         endTypingLogSession(reason: "disappear", settleDictation: editContext)
         pollTimer?.invalidate()
         pollTimer = nil
+        memoryReportTimer?.invalidate()
+        memoryReportTimer = nil
+        KeyboardMemoryReports().recordProcess()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -306,6 +317,7 @@ final class KeyboardViewController: UIInputViewController {
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         memoryWarned = true
+        KeyboardMemoryReports().recordProcess()
         // First: it is the cheapest of the keyboard's models to load again.
         KeyboardNeuralLM.shared.handleMemoryWarning()
         fullKeyboard?.handleMemoryWarning()
