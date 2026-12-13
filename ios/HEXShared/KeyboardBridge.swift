@@ -74,6 +74,8 @@ nonisolated struct KeyboardCommand: Codable, Equatable, Sendable {
 nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     /// Any cold-start recording handoff older than 10 seconds warms the session instead of surprise-recording.
     static let handoffWindow: TimeInterval = 10.0
+    /// This fork's own scheme, apart from upstream Hex's `hex-dictation`.
+    static let scheme = "akelly-hex"
 
     /// Opens Hex's keyboard setup screen without starting a session.
     case setup
@@ -93,7 +95,7 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     )
 
     init?(url: URL) {
-        guard url.scheme == "hex-dictation", url.host == "keyboard" else { return nil }
+        guard url.scheme == Self.scheme, url.host == "keyboard" else { return nil }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let query = components?.queryItems ?? []
 
@@ -154,7 +156,7 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
 
     var url: URL {
         var components = URLComponents()
-        components.scheme = "hex-dictation"
+        components.scheme = Self.scheme
         components.host = "keyboard"
 
         var items: [URLQueryItem] = []
@@ -503,7 +505,7 @@ nonisolated enum KeyboardFullAccess: Equatable, Sendable {
 
 @MainActor
 struct KeyboardBridge {
-    nonisolated static let appGroup = "group.anomaly.hex.mobile"
+    nonisolated static let appGroup = "group.akelly.hex.mobile"
     /// Single cached App Group UserDefaults handle across the app and keyboard extension,
     /// avoiding repeated CFPreferences suite setup on hot paths and timer ticks.
     nonisolated(unsafe) static let sharedDefaults: UserDefaults? = UserDefaults(suiteName: appGroup)
