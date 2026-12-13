@@ -6,6 +6,7 @@ struct PrivacySettingsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var learnTyping = TypingJournalSettings().isEnabled
     @State private var typingLogs = TypingLogSettings().isEnabled
+    @State private var memoryReports = KeyboardMemoryReports().isEnabled
     @State private var showTypingLogs = false
     @State private var confirmingTypingLogs = SettingsSnapshotFixture.confirmsTypingLogs
 
@@ -14,7 +15,7 @@ struct PrivacySettingsPage: View {
             HStack(spacing: 7) {
                 Image(systemName: "lock.fill")
                     .font(.caption.weight(.medium))
-                Text("Everything stays on this iPhone")
+                Text("Dictation audio goes to your transcription service. Everything else stays on this iPhone, apart from the keyboard memory use below.")
                     .font(.subheadline)
             }
             .foregroundStyle(HexTheme.textMuted)
@@ -76,6 +77,13 @@ struct PrivacySettingsPage: View {
                     }
                     .buttonStyle(.plain)
                 }
+
+                SettingsDivider()
+                SettingsToggleRow(
+                    title: String(localized: "Share keyboard memory use"),
+                    detail: String(localized: "Sends how much memory the keyboard uses to Hex Cloud's developer, to bring Smart context autocorrect to more iPhones. Never what you type or say."),
+                    isOn: $memoryReports
+                )
             }
 
             // What Send feedback sends, and when (FeedbackForm; the website's policy says the same).
@@ -107,9 +115,13 @@ struct PrivacySettingsPage: View {
         .onChange(of: typingLogs) { _, enabled in
             TypingLogSettings().isEnabled = enabled
         }
+        .onChange(of: memoryReports) { _, enabled in
+            KeyboardMemoryReports().isEnabled = enabled
+        }
         .onAppear {
             learnTyping = TypingJournalSettings().isEnabled
             typingLogs = TypingLogSettings().isEnabled
+            memoryReports = KeyboardMemoryReports().isEnabled
         }
     }
 }
