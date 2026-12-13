@@ -623,6 +623,7 @@ final class DictationController {
             publishKeyboardSnapshot()
             return
         }
+        CloudTranscription.connect()
 
         // Bumping generation invalidates any stale winding-down transcription task so it can never
         // overwrite our new capture's phase, job state, or temporary WAV file.

@@ -84,6 +84,19 @@ nonisolated enum CloudTranscription {
         }
     }
 
+    /// Opens a connection to the picked provider while the user speaks, so the upload skips DNS,
+    /// TCP and TLS (250–400 ms on Wi-Fi, measured in the simulator). A keyless HEAD: the provider
+    /// refuses it, and `session` keeps the connection for the upload.
+    static func connect() {
+        let endpoint = switch CloudTranscriptionSettings().provider {
+        case .mai: MAITranscription.endpoint
+        case .openRouter: OpenRouterTranscription.endpoint
+        }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "HEAD"
+        session.dataTask(with: request).resume()
+    }
+
     /// The transcript and the language the provider heard (ISO 639-1), when it says. `hints` are
     /// custom vocabulary and Learn how I type's meant words. `verbatim` keeps MAI from dropping
     /// fillers, for Hex's Verbatim style.
