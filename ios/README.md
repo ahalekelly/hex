@@ -24,6 +24,8 @@ Hex keeps keys in the keychain the keyboard shares. The keyboard encodes each re
 
 First-run setup opens on the provider and key, and Continue waits for a key. Without a key, dictation doesn't start and says where to add one. While offline, the keyboard says so as you record. When a transcription fails for a reason that may pass (offline, rate limited, an outage or a timeout), the keyboard keeps the recording and shows Retry, also the next time it opens; a recording kept because you were offline is sent by itself once the connection returns, if the keyboard is open in the same field. A new dictation, the message's ✕ or an hour drops it. Links into the app use the `akelly-hex://` scheme.
 
+Settings › Privacy › Share keyboard memory use (off by default) sends the keyboard's peak memory per process to the developer's server, to judge which iPhones can run Smart context autocorrect ([privacy policy](PRIVACY.md); receiver and analysis: `hex-memory-reports.py` in the developer's config).
+
 Upstream's on-device engines stay in the source but are never used: `CloudDictation` turns off their settings at launch and hides them, including Live words and two-language dictation. The upstream docs below still describe those engines.
 
 ## Area docs
