@@ -15,7 +15,7 @@ struct PrivacySettingsPage: View {
             HStack(spacing: 7) {
                 Image(systemName: "lock.fill")
                     .font(.caption.weight(.medium))
-                Text("Dictation audio goes to your transcription service. Everything else stays on this iPhone unless you share it below.")
+                Text("Dictation audio goes to your transcription service. Everything else stays on this iPhone, apart from the keyboard memory use below.")
                     .font(.subheadline)
             }
             .foregroundStyle(HexTheme.textMuted)

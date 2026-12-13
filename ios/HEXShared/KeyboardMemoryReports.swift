@@ -3,8 +3,8 @@ import Foundation
 /// Settings › Privacy › Share keyboard memory use: the keyboard keeps, for each of its processes,
 /// the highest memory footprint iOS measured, its memory limit and the Neural Engine's memory,
 /// and sends them to Hex Cloud's developer at most every six hours. They decide which iPhones
-/// can run Smart context autocorrect, whose model must fit under the keyboard's limit. Off until
-/// turned on; the reports carry no text, audio or settings.
+/// can run Smart context autocorrect, whose model must fit under the keyboard's limit. On until
+/// turned off; the reports carry no text, audio or settings.
 nonisolated struct KeyboardMemoryReports {
     static let enabledKey = "diagnostics.keyboardMemoryReports"
     private static let installKey = "diagnostics.keyboardMemoryReports.install"
@@ -34,7 +34,7 @@ nonisolated struct KeyboardMemoryReports {
     }
 
     var isEnabled: Bool {
-        get { defaults?.bool(forKey: Self.enabledKey) ?? false }
+        get { defaults?.object(forKey: Self.enabledKey) as? Bool ?? true }
         nonmutating set {
             defaults?.set(newValue, forKey: Self.enabledKey)
             if !newValue { defaults?.removeObject(forKey: Self.pendingKey) }
