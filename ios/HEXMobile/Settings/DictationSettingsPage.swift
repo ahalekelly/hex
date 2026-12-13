@@ -89,6 +89,8 @@ struct DictationSettingsPage: View {
 
     var body: some View {
         SettingsPageScaffold(title: "Dictation", startsAt: opensAtSpeechModel ? Self.speechModelRow : nil) {
+            CloudTranscriptionCard()
+
             SettingsCard {
                 HStack(spacing: 12) {
                     SettingsRowLabel(title: String(localized: "Style"))
@@ -190,7 +192,7 @@ struct DictationSettingsPage: View {
 
             // While the keyboard records by itself (iOS 26 and later): one 3-way choice for live
             // words instead of two interacting switches.
-            if #available(iOS 26.0, *) {
+            if CloudDictation.showsOnDeviceSpeech, #available(iOS 26.0, *) {
                 SettingsCard {
                     SettingsAdaptiveRow(
                         title: String(localized: "Live words"),
@@ -250,6 +252,7 @@ struct DictationSettingsPage: View {
                 HexWordsRows(isOn: customVocabularyOn)
             }
 
+            if CloudDictation.showsOnDeviceSpeech {
             SettingsCard {
                 SettingsToggleRow(
                     title: String(localized: "Speech model in keyboard"),
@@ -294,6 +297,7 @@ struct DictationSettingsPage: View {
                 }
             }
             .id(Self.speechModelRow)
+            }
 
             // Keep mic warm and the microphone itself, apart from the speech model.
             SettingsSectionHeader(title: "Microphone")
