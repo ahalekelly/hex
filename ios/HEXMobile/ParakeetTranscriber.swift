@@ -19,10 +19,20 @@ protocol LocalTranscribing: Actor {
 
     func transcribe(_ audioURL: URL) async throws -> String
     func transcribe(_ audioURL: URL, vocabulary: [String]) async throws -> String
+    /// The transcript and the language heard in it (ISO 639-1), when the engine names one.
+    func transcription(_ audioURL: URL, vocabulary: [String]) async throws -> (text: String, heard: String?)
+    /// Why a recording started now couldn't be transcribed, so it is refused before it starts.
+    nonisolated var notReadyReason: (any Error)? { get }
 }
 
 extension LocalTranscribing {
     nonisolated var displayName: String { engine.displayName }
+
+    nonisolated var notReadyReason: (any Error)? { nil }
+
+    nonisolated func transcription(_ audioURL: URL, vocabulary: [String]) async throws -> (text: String, heard: String?) {
+        (try await transcribe(audioURL, vocabulary: vocabulary), nil)
+    }
 
     /// English unless the engine says otherwise.
     var languageIdentifier: String { "en-US" }
