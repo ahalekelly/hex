@@ -1,0 +1,113 @@
+name: Fork TestFlight
+
+run-name: Fork TestFlight ${{ inputs.release_tag || format('upload for Fork release {0}', github.event.workflow_run.run_number) }}
+on:
+  workflow_run:
+    workflows: [Fork release]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published fork-ios release tag
+        type: string
+        required: true
+      operation:
+        description: Public distribution operation
+        type: choice
+        options: [promote, refresh]
+        required: true
+      build:
+        description: Existing TestFlight build number (promote only)
+        type: string
+
+concurrency:
+  group: ${{ inputs.operation == 'promote' && 'fork-testflight-public' || 'fork-testflight-upload' }}
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_RUN: ${{ github.event.workflow_run.run_number }}
+        run: |
+          tag="$RELEASE_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            project=$(gh api "repos/$GITHUB_REPOSITORY/contents/ios/project.yml?ref=$RELEASE_SHA" --jq .content | base64 --decode)
+            version=$(sed -n 's/^ *MARKETING_VERSION: *//p' <<< "$project" | head -1)
+            tag="fork-ios-$version-$((10000 + RELEASE_RUN))"
+          fi
+          if [[ ! "$tag" =~ ^fork-ios-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
+            echo "::error::Expected a fork-ios release tag"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  upload:
+    needs: release
+    if: ${{ github.event_name == 'workflow_run' || inputs.operation == 'refresh' }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.release.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: .fork-ci
+          sparse-checkout: .github/actions/fork-ios-export
+          persist-credentials: false
+      - uses: ./.fork-ci/.github/actions/fork-ios-export
+        with:
+          build: ${{ github.run_number }}
+          method: app-store-connect
+          destination: upload
+          dist-cert-p12: ${{ secrets.DIST_CERT_P12 }}
+          dist-cert-password: ${{ secrets.DIST_CERT_PASSWORD }}
+          asc-key-p8: ${{ secrets.ASC_KEY_P8 }}
+      - name: Publish TestFlight debug symbols
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          symbols="$RUNNER_TEMP/Hex-TestFlight-$GITHUB_RUN_NUMBER.dSYMs.zip"
+          mv "$RUNNER_TEMP/Hex.dSYMs.zip" "$symbols"
+          gh release upload "$RELEASE_TAG" "$symbols" --repo "$GITHUB_REPOSITORY"
+
+  distribute:
+    needs: [release, upload]
+    if: >-
+      ${{ !cancelled() && needs.release.result == 'success' && github.event_name == 'workflow_dispatch'
+          && (inputs.operation == 'promote' || needs.upload.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+      - name: Distribute to Public TestFlight
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUILD: ${{ inputs.operation == 'refresh' && github.run_number || inputs.build }}
+        run: |
+          if [[ ! "$BUILD" =~ ^[0-9]+$ ]]; then
+            echo "::error::Expected a TestFlight build number"
+            exit 1
+          fi
+          uv run --exclude-newer 3d .github/scripts/fork-testflight.py "$BUILD"
