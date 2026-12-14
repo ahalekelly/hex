@@ -6,7 +6,7 @@ struct PrivacySettingsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var learnTyping = TypingJournalSettings().isEnabled
     @State private var typingLogs = TypingLogSettings().isEnabled
-    @State private var memoryReports = KeyboardMemoryReports().isEnabled
+    @State private var shareDiagnostics = KeyboardMemoryReports().isEnabled
     @State private var showTypingLogs = false
     @State private var confirmingTypingLogs = SettingsSnapshotFixture.confirmsTypingLogs
 
@@ -15,7 +15,7 @@ struct PrivacySettingsPage: View {
             HStack(spacing: 7) {
                 Image(systemName: "lock.fill")
                     .font(.caption.weight(.medium))
-                Text("Dictation audio goes to your transcription service. Everything else stays on this iPhone, apart from the keyboard memory use below.")
+                Text("Dictation audio goes to your transcription service. Typing data stays on this iPhone.")
                     .font(.subheadline)
             }
             .foregroundStyle(HexTheme.textMuted)
@@ -80,9 +80,9 @@ struct PrivacySettingsPage: View {
 
                 SettingsDivider()
                 SettingsToggleRow(
-                    title: String(localized: "Share keyboard memory use"),
-                    detail: String(localized: "Sends how much memory the keyboard uses to Hex Cloud's developer, to bring Smart context autocorrect to more iPhones. Never what you type or say."),
-                    isOn: $memoryReports
+                    title: String(localized: "Share diagnostics"),
+                    detail: String(localized: "Shares keyboard memory use with Hex Cloud’s developer. On iOS 27 and later, also shares technical details about crashes and memory or CPU limits. Never what you type or say."),
+                    isOn: $shareDiagnostics
                 )
             }
 
@@ -115,13 +115,13 @@ struct PrivacySettingsPage: View {
         .onChange(of: typingLogs) { _, enabled in
             TypingLogSettings().isEnabled = enabled
         }
-        .onChange(of: memoryReports) { _, enabled in
+        .onChange(of: shareDiagnostics) { _, enabled in
             KeyboardMemoryReports().isEnabled = enabled
         }
         .onAppear {
             learnTyping = TypingJournalSettings().isEnabled
             typingLogs = TypingLogSettings().isEnabled
-            memoryReports = KeyboardMemoryReports().isEnabled
+            shareDiagnostics = KeyboardMemoryReports().isEnabled
         }
     }
 }

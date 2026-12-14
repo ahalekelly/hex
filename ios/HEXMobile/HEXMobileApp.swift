@@ -27,6 +27,15 @@ struct HEXMobileApp: App {
         KeyboardParakeetSettings().applyLaunchArguments()
         SettingsSnapshotFixture.applyDefaults()
         #endif
+        #if !HEX_RESEARCH
+        if #available(iOS 27, *), ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            #if DEBUG
+            if !Self.hasDebugSnapshotScene { _ = DiagnosticReports.monitor }
+            #else
+            _ = DiagnosticReports.monitor
+            #endif
+        }
+        #endif
         // Before the controller's launch reads them: it would start an on-device model's download.
         CloudDictation.turnOffOnDeviceSpeech()
         _dictation = State(initialValue: DictationController.shared)
