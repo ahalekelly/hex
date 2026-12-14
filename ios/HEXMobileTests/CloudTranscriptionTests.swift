@@ -111,9 +111,24 @@ final class CloudTranscriptionTests: XCTestCase {
         }
     }
 
+    func testKeyboardUploadIncludesTheResampledWAVsTail() throws {
+        let wav = FileManager.default.temporaryDirectory.appendingPathComponent("capture-\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: wav) }
+        let capture = try KeyboardPCMFile(url: wav, inputSampleRate: 48_000)
+        for _ in 0..<12 {
+            capture.append(Data(count: 4096 * MemoryLayout<Int16>.size))
+        }
+        let frames = try capture.finish()
+        XCTAssertEqual(frames, 16_384)
+        let upload = try XCTUnwrap(RecordingUploads.take(for: wav))
+        let pages = try oggPages(upload)
+        let head = try XCTUnwrap(pages.first?.body)
+        let preSkip = Int64(head[10]) + Int64(head[11]) * 256
+        XCTAssertEqual(pages.last?.granule, preSkip + frames * 3)
+    }
+
     func testEncodingNoAudioThrows() throws {
-        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
-        XCTAssertThrowsError(try OggOpusEncoder(inputFormat: format).finish()) { error in
+        XCTAssertThrowsError(try OggOpusEncoder().finish()) { error in
             XCTAssertEqual(error as? OggOpusError, .noAudio)
         }
     }

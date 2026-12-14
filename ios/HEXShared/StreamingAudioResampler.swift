@@ -540,15 +540,13 @@ nonisolated final class StreamingAudioResampler {
 }
 
 /// 16-bit mono PCM chunks from `KeyboardWebCapture`, incrementally resampled to 16 kHz mono and
-/// written as a canonical 44-byte RIFF/WAVE 16-bit PCM file on a serial background queue so
-/// post-stop transcription never allocates a full-file 48 kHz float conversion buffer.
+/// written as WAV and encoded for cloud upload on a serial queue. The WAV stays for Retry.
 nonisolated final class KeyboardPCMFile: @unchecked Sendable {
     static let targetSampleRate: Double = StreamingAudioResampler.targetSampleRate
     static let wavHeaderBytes = 44
     /// Maximum even PCM16 `data` payload that fits in a 32-bit RIFF chunk (`36 + dataBytes <= UInt32.max`).
     static let maxDataBytes = Int64(UInt32.max - 36) & ~1
     private static let writerQueue = DispatchQueue(label: "anomaly.hex.keyboard.pcm-writer", qos: .userInitiated)
-
     private static let opusLog = Logger(subsystem: "anomaly.hex.mobile.keyboard", category: "opus")
 
     let url: URL
