@@ -1,6 +1,6 @@
 import Foundation
 
-/// Settings › Privacy › Share keyboard memory use: the keyboard keeps, for each of its processes,
+/// The keyboard keeps, for each of its processes,
 /// the highest memory footprint iOS measured, its memory limit and the Neural Engine's memory,
 /// and sends them to Hex Cloud's developer at most every six hours. They decide which iPhones
 /// can run Smart context autocorrect, whose model must fit under the keyboard's limit. On until
@@ -10,9 +10,9 @@ nonisolated struct KeyboardMemoryReports {
     private static let installKey = "diagnostics.keyboardMemoryReports.install"
     private static let pendingKey = "diagnostics.keyboardMemoryReports.pending"
     private static let sentAtKey = "diagnostics.keyboardMemoryReports.sentAt"
-    static let endpoint = URL(string: "https://akelly-desktop.troodon-bigeye.ts.net:10000/hex-memory")!
+    private static let endpoint = URL(string: "https://akelly-desktop.troodon-bigeye.ts.net:10000/hex-memory")!
     /// Keeps stray traffic out of the receiver; not a secret.
-    static let token = "hex-memory-v1-9f3c2a7e"
+    private static let token = "hex-memory-v1-9f3c2a7e"
     private static let sendInterval: TimeInterval = 6 * 3600
     private static let maxPending = 500
 
@@ -78,11 +78,8 @@ nonisolated struct KeyboardMemoryReports {
         let processes = pending
         guard !processes.isEmpty,
               now.timeIntervalSince1970 - defaults.double(forKey: Self.sentAtKey) >= Self.sendInterval else { return }
-        var request = URLRequest(url: Self.endpoint)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(Self.token, forHTTPHeaderField: "X-Hex-Token")
-        request.httpBody = try? JSONEncoder().encode(Report(install: install, processes: processes))
+        guard let body = try? JSONEncoder().encode(Report(install: install, processes: processes)) else { return }
+        let request = Self.uploadRequest(body)
         URLSession.shared.dataTask(with: request) { _, response, _ in
             guard (response as? HTTPURLResponse)?.statusCode == 204 else { return }
             // On main, as `record` is. An entry recorded again since it was sent stays.
@@ -94,7 +91,16 @@ nonisolated struct KeyboardMemoryReports {
         }.resume()
     }
 
-    private var install: String {
+    static func uploadRequest(_ body: Data) -> URLRequest {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(token, forHTTPHeaderField: "X-Hex-Token")
+        request.httpBody = body
+        return request
+    }
+
+    var install: String {
         if let id = defaults?.string(forKey: Self.installKey) { return id }
         let id = UUID().uuidString
         defaults?.set(id, forKey: Self.installKey)
