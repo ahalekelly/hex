@@ -1,40 +1,70 @@
 name: Fork TestFlight
 
-# Rebuilding the same tag gets a new TestFlight build number before the previous build expires.
-run-name: Fork TestFlight ${{ inputs.release_tag }}
+run-name: Fork TestFlight ${{ inputs.release_tag || format('upload for Fork release {0}', github.event.workflow_run.run_number) }}
 on:
+  workflow_run:
+    workflows: [Fork release]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
     inputs:
       release_tag:
         description: Published fork-ios release tag
         type: string
         required: true
+      operation:
+        description: Public distribution operation
+        type: choice
+        options: [promote, refresh]
+        required: true
+      build:
+        description: Existing TestFlight build number (promote only)
+        type: string
 
-concurrency: fork-testflight
+concurrency:
+  group: ${{ inputs.operation == 'promote' && 'fork-testflight-public' || 'fork-testflight-upload' }}
+  queue: max
 
 permissions:
   contents: read
 
 jobs:
+  release:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_RUN: ${{ github.event.workflow_run.run_number }}
+        run: |
+          tag="$RELEASE_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            project=$(gh api "repos/$GITHUB_REPOSITORY/contents/ios/project.yml?ref=$RELEASE_SHA" --jq .content | base64 --decode)
+            version=$(sed -n 's/^ *MARKETING_VERSION: *//p' <<< "$project" | head -1)
+            tag="fork-ios-$version-$((10000 + RELEASE_RUN))"
+          fi
+          if [[ ! "$tag" =~ ^fork-ios-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
+            echo "::error::Expected a fork-ios release tag"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   upload:
+    needs: release
+    if: ${{ github.event_name == 'workflow_run' || inputs.operation == 'refresh' }}
     runs-on: xcode-27
     timeout-minutes: 90
     permissions:
       contents: write
-    outputs:
-      uploaded: ${{ steps.export.outcome == 'success' }}
     steps:
-      - name: Validate release tag
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^fork-ios-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
-            echo "::error::Expected a fork-ios release tag"
-            exit 1
-          fi
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ inputs.release_tag }}
+          ref: refs/tags/${{ needs.release.outputs.tag }}
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -42,7 +72,6 @@ jobs:
           sparse-checkout: .github/actions/fork-ios-export
           persist-credentials: false
       - uses: ./.fork-ci/.github/actions/fork-ios-export
-        id: export
         with:
           build: ${{ github.run_number }}
           method: app-store-connect
@@ -53,15 +82,17 @@ jobs:
       - name: Publish TestFlight debug symbols
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
           symbols="$RUNNER_TEMP/Hex-TestFlight-$GITHUB_RUN_NUMBER.dSYMs.zip"
           mv "$RUNNER_TEMP/Hex.dSYMs.zip" "$symbols"
           gh release upload "$RELEASE_TAG" "$symbols" --repo "$GITHUB_REPOSITORY"
 
   distribute:
-    needs: upload
-    if: ${{ !cancelled() && needs.upload.outputs.uploaded == 'true' }}
+    needs: [release, upload]
+    if: >-
+      ${{ !cancelled() && needs.release.result == 'success' && github.event_name == 'workflow_dispatch'
+          && (inputs.operation == 'promote' || needs.upload.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -73,4 +104,10 @@ jobs:
       - name: Distribute to Public TestFlight
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        run: uv run --exclude-newer 3d .github/scripts/fork-testflight.py "$GITHUB_RUN_NUMBER"
+          BUILD: ${{ inputs.operation == 'refresh' && github.run_number || inputs.build }}
+        run: |
+          if [[ ! "$BUILD" =~ ^[0-9]+$ ]]; then
+            echo "::error::Expected a TestFlight build number"
+            exit 1
+          fi
+          uv run --exclude-newer 3d .github/scripts/fork-testflight.py "$BUILD"
