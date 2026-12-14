@@ -9,7 +9,7 @@ on:
 concurrency: fork-testflight
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   testflight:
@@ -25,3 +25,10 @@ jobs:
           dist-cert-p12: ${{ secrets.DIST_CERT_P12 }}
           dist-cert-password: ${{ secrets.DIST_CERT_PASSWORD }}
           asc-key-p8: ${{ secrets.ASC_KEY_P8 }}
+      - name: Publish TestFlight debug symbols
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          symbols="$RUNNER_TEMP/Hex-TestFlight-$GITHUB_RUN_NUMBER.dSYMs.zip"
+          mv "$RUNNER_TEMP/Hex.dSYMs.zip" "$symbols"
+          gh release upload "$GITHUB_REF_NAME" "$symbols" --repo "$GITHUB_REPOSITORY"
