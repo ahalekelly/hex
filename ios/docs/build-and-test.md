@@ -2,7 +2,7 @@
 
 Part of [Hex for iPhone](../README.md).
 
-Prerequisites: Xcode 26+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0+.
+Prerequisites: Xcode 27+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0+.
 
 ```sh
 cd ios

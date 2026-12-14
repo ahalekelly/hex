@@ -961,7 +961,7 @@ final class FullKeyboardView: UIView {
     /// Hex, and ✕.
     var dictationBlockNotice: KeyboardStripNotice? {
         guard model.hasFullAccess, let block = model.dictationBlock else { return nil }
-        return KeyboardStripNotice(title: block.line, detail: "", button: block.opensHex ? String(localized: "Open Hex") : "", dismissible: true)
+        return KeyboardStripNotice(title: block.line, detail: "", button: block.action ?? "", dismissible: true)
     }
 
     /// The notice's ✕ puts away the notice that shows.
@@ -989,6 +989,7 @@ final class FullKeyboardView: UIView {
 
     func refreshRecordingPanel() {
         guard let panel = recordingPanel, showsRecording else { return }
+        panel.showsOffline = model.isOffline
         panel.update(
             phase: model.dotScopePhase,
             style: model.style

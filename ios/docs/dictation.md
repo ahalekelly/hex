@@ -29,9 +29,10 @@ it on-device with Apple Speech, downloading the speech assets on first use
 keyboard on, with Parakeet on the Neural Engine in the keyboard's own process
 (`HEXKeyboard/KeyboardParakeet.swift`, below). With Full Access, the web view
 and its page load as the keyboard shows (unless memory is already short), without
-the microphone, so no orange dot shows until you dictate; the full keyboard's
-Hex key prepares only the page on touch-down. Capture starts when the tap or
-hold commits; sliding to the style menu never opens the microphone. Until the first
+the microphone, so no orange dot shows until you dictate. Capture starts at touch-down
+on the full keyboard's Hex key or the bar's Dictate, so the microphone opens while the
+touch becomes a tap or a hold; sliding to the style menu or a cancelled touch drops it,
+after the orange dot has shown and other audio has paused for a moment. Until the first
 real PCM audio buffer arrives, the keyboard shows a calm starting state
 (dim resting dots and a spinner in Done's spot, with ✕ active to cancel) and
 switches to active recording only once audio is flowing. iOS ends a keyboard that passes
@@ -854,7 +855,7 @@ transcript goes in as spoken and the keyboard says so for 8 s:
 "Couldn't translate, pasted as spoken" over the fix ("Download Chinese in
 Settings"), with **Open Hex**, the only part that opens anything, and ✕, which
 puts it away, in both keyboards; Open Hex opens Settings ›
-Dictation (`hex-dictation://keyboard/translation`). Settings keeps the
+Dictation (`akelly-hex://keyboard/translation`). Settings keeps the
 last failure (`experiments.translateDictation.lastFailure`, with Apple's
 error code, never the text) beside the download until a dictation
 translates. With Hinglish on, Hindi going into another language is
@@ -1034,7 +1035,8 @@ app, a warm session and the Action Button each kept 59.8 s.
   headset's call link can take 0.5–2 s, unmeasured here). The setting replaced
   Always use iPhone microphone: left on it reads as Automatic, turned off as
   Bluetooth. In-keyboard dictation asks WebKit for the same input by name
-  (`deviceId`), read from the keyboard's own session; left to itself WebKit
+  (`deviceId`), read from the keyboard's own session, and the page remembers the input it
+  opened for the same choice so later starts skip listing devices; left to itself WebKit
   takes the input of the route already playing, the iPhone's while a car or
   headphones play over A2DP. Its capture session (`playAndRecord`,
   `videoChat`, no `mixWithOthers`) no app can change: other apps' video and

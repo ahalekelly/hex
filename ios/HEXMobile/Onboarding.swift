@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Where the speech model stands, as onboarding shows it.
+/// Whether Hex can dictate, as onboarding shows it. This fork dictates in the cloud, so it's
+/// ready once the picked provider has a key; the download stages stay from upstream's models.
 struct OnboardingModel: Equatable {
     enum Stage: Equatable {
         case starting
@@ -43,7 +44,7 @@ struct OnboardingModel: Equatable {
     /// Hex's own model and the one the Hex key dictates with (KeyboardSpeechPreparation): ready
     /// only once both are, so Ready means the Hex key works in other apps.
     @MainActor
-    init(dictation: DictationController, keyboard: KeyboardSpeechPreparation) {
+    init(dictation: DictationController, keyboard: KeyboardSpeechPreparation, hasKey: Bool) {
         let app: Stage
         if dictation.isModelReady {
             app = .ready
@@ -62,7 +63,7 @@ struct OnboardingModel: Equatable {
         case .failed(let message): .failed(message)
         case .checking: .starting
         }
-        stage = Self.combine(app, keys)
+        stage = hasKey ? Self.combine(app, keys) : .starting
         downloads = dictation.engineDownloads
         keyboardDictates = keyboard.state == .ready
         let id: String
@@ -113,6 +114,8 @@ struct OnboardingView: View {
     @Namespace private var pillSpace
     @State private var tryText = OnboardingFixture.current == .tryDone ? "On my way, see you at ten." : ""
     @State private var fixtureModel: OnboardingModel? = OnboardingView.initialFixtureModel
+    /// Read from the keychain in `refreshKey`, not on every render; until then, no key.
+    @State private var keyProblem: CloudTranscriptionFailure? = .missingKey(.openRouter)
 
     private static var initialFixtureModel: OnboardingModel? {
         guard let fixture = OnboardingFixture.current else { return nil }
@@ -137,7 +140,7 @@ struct OnboardingView: View {
     }
 
     private var model: OnboardingModel {
-        fixtureModel ?? OnboardingModel(dictation: dictation, keyboard: keyboardSpeech)
+        fixtureModel ?? OnboardingModel(dictation: dictation, keyboard: keyboardSpeech, hasKey: keyProblem == nil)
     }
 
     /// The practice step's field matches the keyboard under it in a wide window, so its column
@@ -152,7 +155,7 @@ struct OnboardingView: View {
         ZStack {
             switch page {
             case .setup?:
-                OnboardingSetupPage(model: model, onRetry: retryModel) { go(to: .demo) }
+                OnboardingSetupPage(keyProblem: keyProblem) { go(to: .demo) }
                     .transition(pageTransition)
             case .demo?:
                 OnboardingDemoPage(model: model) { go(to: .permissions) }
@@ -205,6 +208,18 @@ struct OnboardingView: View {
         }
         .task { await startModelDownload() }
         .task { await runTour() }
+        .task { refreshKey() }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudTranscriptionChanged)) { _ in refreshKey() }
+    }
+
+    /// Without a key nothing dictates, so onboarding goes back to the key page from wherever
+    /// it resumed, as `go` does for every step.
+    private func refreshKey() {
+        guard !OnboardingFixture.isSnapshot else { return }
+        keyProblem = CloudTranscription.keyProblem()
+        if keyProblem != nil, let page, page != .setup {
+            go(to: .setup)
+        }
     }
 
     /// The model starts downloading as onboarding opens, as on the desktop. Launch already
@@ -275,6 +290,7 @@ struct OnboardingView: View {
     }
 
     private func go(to next: OnboardingPage) {
+        let next = keyProblem == nil || OnboardingFixture.isSnapshot ? next : .setup
         guard page != next else { return }
         OnboardingProgress.save(next)
         // The pill flies on the desktop's flight spring; the rest follows its own springs.
@@ -293,54 +309,52 @@ struct OnboardingView: View {
 
 // MARK: - Setting up Hex
 
-/// Page 1: the model downloads by itself from the start, and the page moves on to the demo
-/// after a beat. Only a failed start holds it, with Try again.
+/// Page 1: the transcription service and its key, which dictation can't work without, so
+/// Continue waits for one.
 private struct OnboardingSetupPage: View {
-    let model: OnboardingModel
-    let onRetry: () -> Void
+    let keyProblem: CloudTranscriptionFailure?
     let onNext: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 24)
-            VStack(spacing: 14) {
-                HexMarkView(size: 56)
-                    .padding(.bottom, 10)
-                    .onboardingStagger(0)
-                OnboardingTitle("Setting up Hex")
-                    .onboardingStagger(1)
-                HStack(spacing: 6) {
-                    Text(model.isReady ? "Ready" : model.downloads ? "Downloading" : "Preparing")
-                    OnboardingLanguageCapsule(language: model.language)
-                    Text("speech model")
-                }
-                .font(.body)
-                .foregroundStyle(HexTheme.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .onboardingStagger(2)
-
-                if case .failed(let message) = model.stage {
-                    OnboardingFailure(message: message, onRetry: onRetry)
+            ScrollView {
+                VStack(spacing: 14) {
+                    HexMarkView(size: 56)
+                        .padding(.bottom, 10)
+                        .onboardingStagger(0)
+                    OnboardingTitle("Setting up Hex")
+                        .onboardingStagger(1)
+                    CloudTranscriptionCard()
                         .padding(.top, 6)
-                    OnboardingQuietButton(title: "Continue", action: onNext)
-                } else {
-                    OnboardingProgressPill(model: model, large: true)
-                        .padding(.top, 6)
+                        .onboardingStagger(2)
+                    if let keyProblem, case .keychain = keyProblem {
+                        Text(UserFacingError.message(for: keyProblem, context: .transcription))
+                            .font(.footnote)
+                            .foregroundStyle(HexTheme.danger)
+                    }
+                    keyLink
+                        .font(.subheadline.weight(.medium))
                         .onboardingStagger(3)
                 }
+                .padding(.vertical, 24)
             }
-            .frame(maxWidth: .infinity)
-            Spacer(minLength: 24)
+            .scrollDismissesKeyboard(.interactively)
             OnboardingPrivacyLine()
-                .padding(.bottom, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 14)
                 .onboardingStagger(4)
+            OnboardingPrimaryButton(title: "Continue", enabled: keyProblem == nil, action: onNext)
+                .padding(.bottom, 12)
+                .onboardingStagger(5)
         }
-        .task(id: model.isFailed) {
-            guard OnboardingFixture.autoAdvances, !model.isFailed else { return }
-            try? await Task.sleep(for: .seconds(2.6))
-            guard !Task.isCancelled else { return }
-            onNext()
+    }
+
+    @ViewBuilder private var keyLink: some View {
+        switch CloudTranscriptionSettings().provider {
+        case .openRouter:
+            Link("Get a key at openrouter.ai/keys", destination: URL(string: "https://openrouter.ai/keys")!)
+        case .mai:
+            Link("Create a Speech resource in the Azure portal", destination: URL(string: "https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices")!)
         }
     }
 }
