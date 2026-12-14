@@ -95,7 +95,7 @@ nonisolated enum KeyboardDictationBlock: Equatable, Sendable {
     var opensHex: Bool {
         switch self {
         case .languageUnavailable, .retry: false
-        case .speechModel, .memory, .setUp, .needsKey: true
+        case .speechModel, .memory, .setUp, .webCapture, .needsKey: true
         }
     }
 
