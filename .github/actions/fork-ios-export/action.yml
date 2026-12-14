@@ -50,13 +50,26 @@ runs:
         xcodebuild -project HEXMobile.xcodeproj -scheme HEXMobile -configuration Release \
           -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/HEX.xcarchive" \
           -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
-          CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+          CURRENT_PROJECT_VERSION="$BUILD" DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
+          CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
           AD_HOC_CODE_SIGNING_ALLOWED=YES PROVISIONING_PROFILE_SPECIFIER= archive
-        app="$RUNNER_TEMP/HEX.xcarchive/Products/Applications/HEX.app"
+        archive="$RUNNER_TEMP/HEX.xcarchive"
+        app="$archive/Products/Applications/HEX.app"
         for bundle in "$app" "$app/PlugIns/HEXKeyboard.appex"; do
           codesign -d --entitlements - --xml "$bundle" | grep -q group.akelly.hex.mobile ||
             { echo "::error::$bundle lacks the App Group entitlement"; exit 1; }
         done
+        for bundle in "$app" "$app/PlugIns/HEXKeyboard.appex" "$app/PlugIns/HEXWidgets.appex"; do
+          name=$(basename "$bundle")
+          executable="${name%.*}"
+          binary_uuid=$(xcrun dwarfdump --uuid "$bundle/$executable" | cut -d ' ' -f 2-3)
+          dsym_uuid=$(xcrun dwarfdump --uuid "$archive/dSYMs/$name.dSYM" | cut -d ' ' -f 2-3)
+          if [[ -z "$binary_uuid" || "$binary_uuid" != "$dsym_uuid" ]]; then
+            echo "::error::Missing matching dSYM for $name"
+            exit 1
+          fi
+        done
+        ditto -c -k --keepParent "$archive/dSYMs" "$RUNNER_TEMP/Hex.dSYMs.zip"
         cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -69,7 +82,7 @@ runs:
         </dict></plist>
         EOF
         # Homebrew's rsync breaks exportArchive ("Copy failed"); Xcode needs /usr/bin/rsync.
-        PATH=/usr/bin:$PATH xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/HEX.xcarchive" \
+        PATH=/usr/bin:$PATH xcodebuild -exportArchive -archivePath "$archive" \
           -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
           -allowProvisioningUpdates -authenticationKeyPath "$key" \
           -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
