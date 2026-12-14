@@ -798,7 +798,8 @@ final class DictationController {
                 }
                 // The steps in-keyboard dictation runs too, plus Apple Intelligence's cleanup,
                 // in the language the transcript came out in.
-                let transcriptLanguage = CloudTranscription.language(heard: heard, current: session.language)
+                let transcriptLanguage = await activeTranscriber.lastTranscriptLanguage
+                    ?? CloudTranscription.language(heard: heard, current: session.language)
                 let pipeline = DictationPipeline(
                     preferences: session.preferences,
                     language: transcriptLanguage
