@@ -865,7 +865,7 @@ final class TypingLogTests: XCTestCase {
         let model = KeyboardNeuralLM(
             execution: .immediate,
             locate: { nil },
-            memory: { .init(footprint: 20 * TypingLMBudget.megabyte, available: 64 * TypingLMBudget.megabyte, neural: 0, peak: 0) },
+            memory: { .init(footprint: 20 * TypingLMBudget.megabyte, available: 64 * TypingLMBudget.megabyte, neural: 0, peak: 0, graphics: 0, compressed: 0) },
             shared: nil,
             local: own,
             requiresNeuralEngine: false

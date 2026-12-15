@@ -79,7 +79,7 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         final class World: @unchecked Sendable {
             var installed: TypingLMModelStore.Installed?
-            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0, peak: 0)
+            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0, peak: 0, graphics: 0, compressed: 0)
             var now = Date(timeIntervalSince1970: 1_000_000)
             var located = 0
         }
@@ -128,13 +128,13 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
             tokenizer: folder.appendingPathComponent("tokenizer.hxtk"), quantization: "int8_pc"
         )
         let mb = TypingLMBudget.megabyte
-        world.memory = .init(footprint: 56 * mb, available: 121 * mb, neural: 0, peak: 0)
+        world.memory = .init(footprint: 56 * mb, available: 121 * mb, neural: 0, peak: 0, graphics: 0, compressed: 0)
         model.warmUp()
         XCTAssertEqual(model.status, .unavailable(.shortOfMemory))
 
         // A keyboard that ended while loading this very model left its note: not tried again
         // for a week.
-        world.memory = .init(footprint: 0, available: 0, neural: 0, peak: 0)
+        world.memory = .init(footprint: 0, available: 0, neural: 0, peak: 0, graphics: 0, compressed: 0)
         defaults.set("HexTypingLM.0123.mlmodelc|\(world.now.timeIntervalSince1970 - 60)", forKey: KeyboardNeuralLM.loadingKey)
         model.warmUp()
         XCTAssertEqual(model.status, .unavailable(.loadInterrupted))
@@ -188,7 +188,7 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         final class World: @unchecked Sendable {
-            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0, peak: 0)
+            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0, peak: 0, graphics: 0, compressed: 0)
             var now = Date()
         }
         let world = World()
@@ -286,16 +286,16 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
 
         // Dictation on a keyboard with room keeps it; a tight one sets it aside until it ends.
         let mb = TypingLMBudget.megabyte
-        world.memory = .init(footprint: 60 * mb, available: 117 * mb, neural: 0, peak: 0)
+        world.memory = .init(footprint: 60 * mb, available: 117 * mb, neural: 0, peak: 0, graphics: 0, compressed: 0)
         model.yieldForDictation()
         XCTAssertEqual(model.status, .ready)
-        world.memory = .init(footprint: 60 * mb, available: 71 * mb, neural: 0, peak: 0)
+        world.memory = .init(footprint: 60 * mb, available: 71 * mb, neural: 0, peak: 0, graphics: 0, compressed: 0)
         model.yieldForDictation()
         XCTAssertEqual(model.status, .yielded)
         XCTAssertNil(model.snapshot(leftContext: fix.left + " "))
         model.warmUp()
         XCTAssertEqual(model.status, .yielded, "only the dictation's end brings it back")
-        world.memory = .init(footprint: 0, available: 0, neural: 0, peak: 0)
+        world.memory = .init(footprint: 0, available: 0, neural: 0, peak: 0, graphics: 0, compressed: 0)
         model.resumeAfterDictation()
         XCTAssertEqual(model.status, .ready)
         // Turned off: everything goes.

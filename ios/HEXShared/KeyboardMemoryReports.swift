@@ -1,10 +1,10 @@
 import Foundation
 
-/// The keyboard keeps, for each of its processes,
-/// the highest memory footprint iOS measured, its memory limit and the Neural Engine's memory,
-/// and sends them to Hex Cloud's developer at most every six hours. They decide which iPhones
-/// can run Smart context autocorrect, whose model must fit under the keyboard's limit. On until
-/// turned off; the reports carry no text, audio or settings.
+/// The keyboard keeps, for each of its processes, its memory limit, its highest footprint and
+/// samples of what its memory held and what it was doing, and sends them to Hex Cloud's
+/// developer at most every six hours. They decide which iPhones can run Smart context
+/// autocorrect, whose model must fit under the keyboard's limit, and show what drives the peaks.
+/// On until turned off; the reports carry no text, audio or settings.
 nonisolated struct KeyboardMemoryReports {
     static let enabledKey = "diagnostics.keyboardMemoryReports"
     private static let installKey = "diagnostics.keyboardMemoryReports.install"
@@ -14,7 +14,10 @@ nonisolated struct KeyboardMemoryReports {
     /// Keeps stray traffic out of the receiver; not a secret.
     private static let token = "hex-memory-v1-9f3c2a7e"
     private static let sendInterval: TimeInterval = 6 * 3600
-    private static let maxPending = 500
+    private static let maxPending = 50
+    private static let maxSamples = 100
+    private static let sampleInterval: TimeInterval = 600
+    private static let peakStep = 1 << 20
 
     /// One keyboard process. Sizes in bytes; `start` identifies the process; `neural` is the most
     /// the Neural Engine held for it, so a model it let go still shows.
@@ -25,6 +28,26 @@ nonisolated struct KeyboardMemoryReports {
         var footprint: Int
         var peak: Int
         var neural: Int
+        var samples: [Sample]
+    }
+
+    enum Activity: String, Codable {
+        case opening, typing, dictating, emoji, clipboard, loadingModel
+    }
+
+    /// Taken when the footprint reaches a new peak, and every ten minutes while the keyboard is
+    /// up. Sizes in bytes; `activity` is empty for a keyboard left alone.
+    struct Sample: Codable, Equatable {
+        var at: Double
+        var footprint: Int
+        var peak: Int
+        /// What `malloc` has handed out, and what it holds to do so: a leak raises both,
+        /// fragmentation only the second.
+        var heapUsed: Int
+        var heapReserved: Int
+        var graphics: Int
+        var compressed: Int
+        var activity: Set<Activity>
     }
 
     private let defaults: UserDefaults?
@@ -50,17 +73,31 @@ nonisolated struct KeyboardMemoryReports {
     private static let processStart = Date().timeIntervalSince1970
     /// Main thread only.
     nonisolated(unsafe) private static var lastRecorded: Process?
+    /// Main thread only.
+    nonisolated(unsafe) private static var lastActivity: Set<Activity> = []
 
-    /// Records this keyboard process's memory when on, unless its peak and Neural Engine memory
-    /// are what it last recorded.
-    func recordProcess(now: Date = Date()) {
+    /// Records this keyboard process's memory when on and a sample is due. Call often: a peak is
+    /// put down to `activity` and to what the last call was told.
+    func recordProcess(during activity: Set<Activity>, now: Date = Date()) {
         guard isEnabled else { return }
+        let recent = activity.union(Self.lastActivity)
+        Self.lastActivity = activity
         let memory = KeyboardNeuralLM.Memory.current()
-        let process = Process(
-            start: Self.processStart, updated: now.timeIntervalSince1970, limit: memory.footprint + memory.available,
-            footprint: memory.footprint, peak: memory.peak, neural: max(memory.neural, Self.lastRecorded?.neural ?? 0)
+        let time = now.timeIntervalSince1970
+        let samples = Self.lastRecorded?.samples ?? []
+        if let last = samples.last, memory.peak < last.peak + Self.peakStep, time < last.at + Self.sampleInterval { return }
+        var heap = malloc_statistics_t()
+        malloc_zone_statistics(nil, &heap)
+        let sample = Sample(
+            at: time, footprint: memory.footprint, peak: memory.peak,
+            heapUsed: Int(heap.size_in_use), heapReserved: Int(heap.size_allocated),
+            graphics: memory.graphics, compressed: memory.compressed, activity: recent
         )
-        if let last = Self.lastRecorded, last.peak == process.peak, last.neural == process.neural { return }
+        let process = Process(
+            start: Self.processStart, updated: time, limit: memory.footprint + memory.available,
+            footprint: memory.footprint, peak: memory.peak, neural: max(memory.neural, Self.lastRecorded?.neural ?? 0),
+            samples: Array((samples + [sample]).suffix(Self.maxSamples))
+        )
         Self.lastRecorded = process
         record(process)
     }
