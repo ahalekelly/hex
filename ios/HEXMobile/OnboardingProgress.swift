@@ -1,8 +1,8 @@
 import Foundation
 
-/// The first-run pages, in the desktop's order: Setting up Hex (the model starts downloading),
-/// the demo, permissions, Almost ready (only while the model downloads), the practice, and
-/// Hex is ready.
+/// The first-run pages, in the desktop's order: Setting up Hex (the transcription service and
+/// its key), the demo, permissions, Almost ready (upstream's model wait, which a key makes
+/// unreachable here), the practice, and Hex is ready.
 enum OnboardingPage: String, CaseIterable {
     case setup
     case demo

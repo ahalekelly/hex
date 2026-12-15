@@ -77,6 +77,11 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
         var available: Int
         /// The Neural Engine's memory for this process, outside the footprint iOS limits.
         var neural: Int
+        /// The highest footprint since the process started, as the kernel kept it.
+        var peak: Int
+        /// The footprint's graphics memory, and the part iOS holds compressed.
+        var graphics: Int
+        var compressed: Int
 
         var description: String {
             let mb = Double(TypingLMBudget.megabyte)
@@ -95,11 +100,16 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
                 }
             }
             let available = Int(os_proc_available_memory())
-            guard result == KERN_SUCCESS else { return Memory(footprint: 0, available: available, neural: 0) }
+            guard result == KERN_SUCCESS else {
+                return Memory(footprint: 0, available: available, neural: 0, peak: 0, graphics: 0, compressed: 0)
+            }
             return Memory(
                 footprint: Int(info.phys_footprint),
                 available: available,
-                neural: Int(info.ledger_tag_neural_nofootprint + info.ledger_tag_neural_nofootprint_compressed)
+                neural: Int(info.ledger_tag_neural_nofootprint + info.ledger_tag_neural_nofootprint_compressed),
+                peak: Int(info.ledger_phys_footprint_peak),
+                graphics: Int(info.ledger_tag_graphics_footprint + info.ledger_tag_graphics_footprint_compressed),
+                compressed: Int(info.compressed)
             )
         }
     }

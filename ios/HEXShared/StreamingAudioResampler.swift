@@ -3,6 +3,7 @@ import AudioToolbox
 import AVFAudio
 import Darwin
 import Foundation
+import os
 
 nonisolated enum StreamingAudioResamplerError: Error, LocalizedError, Equatable {
     case invalidFormat
@@ -539,48 +540,30 @@ nonisolated final class StreamingAudioResampler {
 }
 
 /// 16-bit mono PCM chunks from `KeyboardWebCapture`, incrementally resampled to 16 kHz mono and
-/// written as a canonical 44-byte RIFF/WAVE 16-bit PCM file on a serial background queue so
-/// post-stop transcription never allocates a full-file 48 kHz float conversion buffer.
+/// written as WAV and encoded for cloud upload on a serial queue. The WAV stays for Retry.
 nonisolated final class KeyboardPCMFile: @unchecked Sendable {
     static let targetSampleRate: Double = StreamingAudioResampler.targetSampleRate
     static let wavHeaderBytes = 44
     /// Maximum even PCM16 `data` payload that fits in a 32-bit RIFF chunk (`36 + dataBytes <= UInt32.max`).
     static let maxDataBytes = Int64(UInt32.max - 36) & ~1
     private static let writerQueue = DispatchQueue(label: "anomaly.hex.keyboard.pcm-writer", qos: .userInitiated)
+    private static let opusLog = Logger(subsystem: "anomaly.hex.mobile.keyboard", category: "opus")
 
     let url: URL
     let inputSampleRate: Double
-    let outputSampleRate: Double
+    let outputSampleRate = KeyboardPCMFile.targetSampleRate
     let persistentScratchBytes: Int
 
-    private let outputRateHz: UInt32
     private let resampler: StreamingAudioResampler
     private var fd: Int32
     private var isClosed = false
     private var writtenBytes: Int64 = 0
     private var frames: AVAudioFramePosition = 0
     private var failure: Error?
+    private var opus: OggOpusEncoder?
 
-    init(
-        url: URL,
-        inputSampleRate: Double,
-        outputSampleRate: Double = KeyboardPCMFile.targetSampleRate
-    ) throws {
-        guard outputSampleRate.isFinite else {
-            throw StreamingAudioResamplerError.invalidFormat
-        }
-        let roundedOutputRate = outputSampleRate.rounded()
-        guard (StreamingAudioResampler.minSupportedSampleRate...StreamingAudioResampler.maxSupportedSampleRate)
-            .contains(roundedOutputRate) else {
-            throw StreamingAudioResamplerError.invalidFormat
-        }
-        let rateHz = UInt32(roundedOutputRate)
-        let exactOutputRate = Double(rateHz)
-        let createdResampler = try StreamingAudioResampler(
-            inputSampleRate: inputSampleRate,
-            outputSampleRate: exactOutputRate,
-            inputChannels: 1
-        )
+    init(url: URL, inputSampleRate: Double) throws {
+        let createdResampler = try StreamingAudioResampler(inputSampleRate: inputSampleRate)
 
         let opened = url.path.withCString { cPath in
             Darwin.open(cPath, O_WRONLY | O_CREAT | O_TRUNC, mode_t(S_IRUSR | S_IWUSR))
@@ -589,7 +572,7 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
         do {
-            try Self.writeWAVHeader(fd: opened, sampleRate: rateHz, dataBytes: 0, atOffset: nil)
+            try Self.writeWAVHeader(fd: opened, sampleRate: UInt32(Self.targetSampleRate), dataBytes: 0, atOffset: nil)
         } catch {
             _ = Darwin.close(opened)
             try? FileManager.default.removeItem(at: url)
@@ -598,11 +581,14 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
 
         self.url = url
         self.inputSampleRate = inputSampleRate
-        self.outputSampleRate = exactOutputRate
-        self.outputRateHz = rateHz
         self.resampler = createdResampler
         self.fd = opened
         self.persistentScratchBytes = createdResampler.persistentScratchBytes
+        do {
+            self.opus = try OggOpusEncoder()
+        } catch {
+            Self.opusLog.error("Opus encoder didn't start, uploading from the WAV: \(error, privacy: .public)")
+        }
     }
 
     deinit {
@@ -635,6 +621,7 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
             }
             isClosed = true
             defer {
+                opus = nil
                 if fd >= 0 {
                     if Darwin.close(fd) != 0, failure == nil {
                         failure = NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
@@ -645,13 +632,22 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
             if failure == nil {
                 do {
                     try resampler.flushPCM16 { try self.writeSamplesLocked($0) }
-                    try Self.writeWAVHeader(fd: fd, sampleRate: outputRateHz, dataBytes: UInt32(writtenBytes), atOffset: 0)
+                    try Self.writeWAVHeader(fd: fd, sampleRate: UInt32(Self.targetSampleRate), dataBytes: UInt32(writtenBytes), atOffset: 0)
                 } catch {
                     failure = error
                 }
             } else {
                 resampler.reset()
             }
+            var ogg: Data?
+            if failure == nil, frames > 0 {
+                do {
+                    ogg = try opus?.finish()
+                } catch {
+                    Self.opusLog.error("Opus encoder didn't finish, uploading from the WAV: \(error, privacy: .public)")
+                }
+            }
+            RecordingUploads.store(ogg, for: url)
             if let failure { throw failure }
             return frames
         }
@@ -667,6 +663,7 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
         Self.writerQueue.sync {
             guard !isClosed else { return }
             isClosed = true
+            opus = nil
             resampler.reset()
             if fd >= 0 {
                 _ = Darwin.close(fd)
@@ -685,6 +682,12 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
         try Self.writeBytes(fd: fd, base: UnsafeRawPointer(srcBase), count: byteCount)
         writtenBytes += Int64(byteCount)
         frames += AVAudioFramePosition(samples.count)
+        do {
+            try opus?.append(pcm16: samples)
+        } catch {
+            Self.opusLog.error("Opus encoding failed, uploading from the WAV: \(error, privacy: .public)")
+            opus = nil
+        }
     }
 
     private static func writeWAVHeader(
