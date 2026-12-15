@@ -10,6 +10,9 @@ final class KeyboardViewController: UIInputViewController {
     private let connectivity = KeyboardConnectivity()
     private var pollTimer: Timer?
     private var memoryReportTimer: Timer?
+    private var appearedAt: TimeInterval = 0
+    /// As of the last memory sample, to notice a load that came and went between two.
+    private static var typingModelWasReady = false
     private var coldStartJobID = UUID().uuidString
     private var lastURLRefreshBucket: Int = 0
     private var lastFullAccessReport: KeyboardFullAccessReport?
@@ -155,6 +158,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        appearedAt = CACurrentMediaTime()
         reportFullAccess(force: true)
         isRetired = false
         autoStartPending = true
@@ -193,12 +197,29 @@ final class KeyboardViewController: UIInputViewController {
         bridge.recordKeyboardShown(at: Date().timeIntervalSince1970)
         scheduleLaunchWork()
         let memoryReports = KeyboardMemoryReports()
-        memoryReports.recordProcess()
+        memoryReports.recordProcess(during: memoryActivity())
         memoryReports.sendIfDue()
         memoryReportTimer?.invalidate()
-        memoryReportTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
-            KeyboardMemoryReports().recordProcess()
+        memoryReportTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                KeyboardMemoryReports().recordProcess(during: self.memoryActivity())
+            }
         }
+    }
+
+    private func memoryActivity() -> Set<KeyboardMemoryReports.Activity> {
+        let now = CACurrentMediaTime()
+        let neural = KeyboardNeuralLM.shared.status
+        defer { Self.typingModelWasReady = neural == .ready }
+        var activity: Set<KeyboardMemoryReports.Activity> = []
+        if now - appearedAt < 5 { activity.insert(.opening) }
+        if let touched = fullKeyboard?.engine.lastKeyTouchAt, now - touched < 2 { activity.insert(.typing) }
+        if localDictation.isActive { activity.insert(.dictating) }
+        if barEmojiPanel != nil || fullKeyboard?.isShowingEmoji == true { activity.insert(.emoji) }
+        if fullKeyboard?.isShowingClipboard == true { activity.insert(.clipboard) }
+        if neural == .loading || (neural == .ready && !Self.typingModelWasReady) { activity.insert(.loadingModel) }
+        return activity
     }
 
     /// The work a keyboard needs only once its keys are up waits for its first frame
@@ -303,7 +324,7 @@ final class KeyboardViewController: UIInputViewController {
         pollTimer = nil
         memoryReportTimer?.invalidate()
         memoryReportTimer = nil
-        KeyboardMemoryReports().recordProcess()
+        KeyboardMemoryReports().recordProcess(during: memoryActivity())
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -317,7 +338,7 @@ final class KeyboardViewController: UIInputViewController {
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         memoryWarned = true
-        KeyboardMemoryReports().recordProcess()
+        KeyboardMemoryReports().recordProcess(during: memoryActivity())
         // First: it is the cheapest of the keyboard's models to load again.
         KeyboardNeuralLM.shared.handleMemoryWarning()
         fullKeyboard?.handleMemoryWarning()
