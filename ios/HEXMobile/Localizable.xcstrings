@@ -2785,12 +2785,22 @@
         }
       }
     },
-    "Needs an iPhone with 6 GB of memory" : {
+    "Use the Hex keyboard once with Full Access, then check back here." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要配备 6 GB 内存的 iPhone"
+            "value" : "开启完全访问后使用一次 Hex 键盘，再回来这里查看。"
+          }
+        }
+      }
+    },
+    "This iPhone's keyboard has %lld MB; the typing model needs %lld MB." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 iPhone 的键盘有 %1$lld MB 内存，输入模型需要 %2$lld MB。"
           }
         }
       }

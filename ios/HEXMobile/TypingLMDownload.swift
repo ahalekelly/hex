@@ -303,9 +303,10 @@ final class TypingLMDownload {
     /// Set when the user cancels or turns the switch off in this session.
     @ObservationIgnored private var suppressedForSession = false
     @ObservationIgnored private var watching = false
+    @ObservationIgnored private var watchingKeyboardLimit = false
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private let network: SpeechModelDownloadNetwork
-    @ObservationIgnored private let isEligibleCheck: () -> Bool
+    @ObservationIgnored private let keyboardLimitCheck: () -> Int?
     @ObservationIgnored private let isInstalledCheck: () -> Bool
     @ObservationIgnored private let freeBytesCheck: () -> Int64?
     @ObservationIgnored private let mayAutoDownloadInProcess: () -> Bool
@@ -315,7 +316,7 @@ final class TypingLMDownload {
     init(
         defaults: UserDefaults? = KeyboardBridge.sharedDefaults,
         network: SpeechModelDownloadNetwork = .shared,
-        isEligible: @escaping () -> Bool = { TypingLMHardwareGate.isEligible() },
+        keyboardLimit: @escaping () -> Int? = { TypingLMHardwareGate.keyboardLimit },
         isInstalled: @escaping () -> Bool = { TypingLMModelStore.installed() != nil },
         freeBytes: @escaping () -> Int64? = { KeyboardParakeetDownload.freeBytes() },
         mayAutoDownloadInProcess: @escaping () -> Bool = {
@@ -334,13 +335,21 @@ final class TypingLMDownload {
     ) {
         self.defaults = defaults
         self.network = network
-        self.isEligibleCheck = isEligible
+        self.keyboardLimitCheck = keyboardLimit
         self.isInstalledCheck = isInstalled
         self.freeBytesCheck = freeBytes
         self.mayAutoDownloadInProcess = mayAutoDownloadInProcess
         self.installRunner = install
         self.removeRunner = remove
     }
+
+    /// The keyboard's memory limit, nil until it has measured it.
+    var keyboardLimit: Int? {
+        _ = revision
+        return keyboardLimitCheck()
+    }
+
+    var isEligible: Bool { TypingLMHardwareGate.isEligible(keyboardLimit: keyboardLimit) }
 
     var isInstalled: Bool {
         _ = revision
@@ -362,9 +371,10 @@ final class TypingLMDownload {
     /// connection is unmetered Wi-Fi, and at least `TypingLMInstaller.freeSpaceNeeded` is free.
     /// Tight disk space and transient automatic failures stay quietly at `.idle` ("Not downloaded").
     func startAutomaticallyIfNeeded() {
-        guard mayAutoDownloadInProcess(),
-              FullKeyboardSettings(defaults: defaults).smartContextAutocorrect,
-              isEligibleCheck(),
+        guard mayAutoDownloadInProcess() else { return }
+        watchKeyboardLimit()
+        guard FullKeyboardSettings(defaults: defaults).smartContextAutocorrect,
+              isEligible,
               !isInstalled,
               task == nil,
               !suppressedForSession,
@@ -403,7 +413,7 @@ final class TypingLMDownload {
     }
 
     private func beginDownload(automatic: Bool) {
-        guard task == nil, !isInstalled, isEligibleCheck() else { return }
+        guard task == nil, !isInstalled, isEligible else { return }
         if let free = freeBytesCheck(), free < TypingLMInstaller.freeSpaceNeeded {
             if !automatic {
                 let needed = KeyboardParakeetDownload.format(TypingLMInstaller.freeSpaceNeeded)
@@ -438,6 +448,26 @@ final class TypingLMDownload {
                 await self?.finish(next, generation: generation)
             }
         }
+    }
+
+    /// The keyboard measures its limit while Hex may be open: the page reads it again, and a
+    /// download it held back starts.
+    private func watchKeyboardLimit() {
+        guard !watchingKeyboardLimit else { return }
+        watchingKeyboardLimit = true
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            nil,
+            { _, _, _, _, _ in
+                Task { @MainActor in
+                    TypingLMDownload.shared.revision += 1
+                    TypingLMDownload.shared.startAutomaticallyIfNeeded()
+                }
+            },
+            KeyboardParakeetSettings.keyboardLimitNotification as CFString,
+            nil,
+            .deliverImmediately
+        )
     }
 
     private func watch() {
@@ -524,13 +554,12 @@ final class TypingLMDownload {
 /// and the one thing to do about it (Download, Cancel, Try again, Remove).
 struct SmartContextStatus: View {
     let download: TypingLMDownload
-    var eligible = TypingLMHardwareGate.isEligible()
 
     var body: some View {
-        let installed = eligible && download.isInstalled
+        let installed = download.isInstalled
         let bytes = installed ? download.installedBytes : 0
         VStack(alignment: .leading, spacing: 8) {
-            Text(Self.line(eligible: eligible, state: download.state, installedBytes: installed ? bytes : nil))
+            Text(Self.line(keyboardLimit: download.keyboardLimit, state: download.state, installedBytes: installed ? bytes : nil))
                 .font(.footnote)
                 .foregroundStyle(HexTheme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -539,7 +568,7 @@ struct SmartContextStatus: View {
                 ProgressView(value: share)
                     .tint(HexTheme.textBase)
             }
-            if eligible {
+            if download.isEligible || installed {
                 action(installed: installed, bytes: bytes)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(HexTheme.textBase)
@@ -582,12 +611,19 @@ struct SmartContextStatus: View {
     /// What the line says. `installedBytes`: what the model takes on the iPhone, nil while
     /// it isn't there.
     static func line(
-        eligible: Bool,
+        keyboardLimit: Int?,
         state: TypingLMDownload.State,
         installedBytes: Int64?,
         downloadBytes: Int64 = TypingLMModelStore.release.bytes
     ) -> String {
-        guard eligible else { return String(localized: "Needs an iPhone with 6 GB of memory") }
+        guard let keyboardLimit else {
+            return String(localized: "Use the Hex keyboard once with Full Access, then check back here.")
+        }
+        guard TypingLMHardwareGate.isEligible(keyboardLimit: keyboardLimit) else {
+            let has = KeyboardParakeetStatus.megabytes(keyboardLimit)
+            let needs = KeyboardParakeetStatus.megabytes(TypingLMBudget.requiredLimit)
+            return String(localized: "This iPhone's keyboard has \(has) MB; the typing model needs \(needs) MB.")
+        }
         switch state {
         case .downloading:
             return String(localized: "Downloading…")

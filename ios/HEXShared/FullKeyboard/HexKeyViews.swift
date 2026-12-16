@@ -281,6 +281,11 @@ final class HexKeyRecordingPanel: UIView {
 
     let scope: DotScopeHostView
     private let well = UIView()
+    private let offlineLabel = UILabel()
+    /// No connection while recording: said over the dots (`KeyboardConnectivity`).
+    var showsOffline = false {
+        didSet { offlineLabel.isHidden = !showsOffline }
+    }
     private let cancelButton = PanelKeyButton()
     private let doneButton = PanelKeyButton()
     private let doneSpinner = UIActivityIndicatorView(style: .medium)
@@ -314,6 +319,14 @@ final class HexKeyRecordingPanel: UIView {
         well.layer.cornerCurve = .continuous
         well.clipsToBounds = true
         well.addSubview(scope)
+        offlineLabel.text = String(localized: "Offline: sends when back online")
+        offlineLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        offlineLabel.textAlignment = .center
+        offlineLabel.adjustsFontSizeToFitWidth = true
+        offlineLabel.minimumScaleFactor = 0.8
+        offlineLabel.isHidden = true
+        offlineLabel.isUserInteractionEnabled = false
+        well.addSubview(offlineLabel)
 
         cancelButton.symbol = "xmark"
         cancelButton.accessibilityLabel = "Cancel dictation"
@@ -437,6 +450,7 @@ final class HexKeyRecordingPanel: UIView {
     }
 
     private func applyPalette() {
+        offlineLabel.textColor = palette.keyText
         scope.isDark = palette.isDark
         cancelButton.palette = palette
         doneButton.palette = palette
@@ -485,6 +499,7 @@ final class HexKeyRecordingPanel: UIView {
         let wellRight = hexOnLeading ? innerRight : cancelRect.minX - 6
         well.frame = CGRect(x: wellLeft, y: rowY, width: max(24, wellRight - wellLeft), height: rowH)
         scope.frame = well.bounds
+        offlineLabel.frame = well.bounds.insetBy(dx: 12, dy: 0)
     }
 
     @objc private func done() { onDone?() }

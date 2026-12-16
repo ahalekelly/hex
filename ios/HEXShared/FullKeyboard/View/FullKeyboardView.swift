@@ -6,6 +6,7 @@ import UIKit
 /// Dictation state comes from the same `KeyboardViewModel` the dictation bar uses.
 @MainActor
 final class FullKeyboardView: UIView {
+    private let counted = KeyboardMemoryTally.Alive(.fullKeyboard)
     let model: KeyboardViewModel
     let engine: FullKeyboardEngine
     weak var hostController: UIInputViewController? {
@@ -965,7 +966,7 @@ final class FullKeyboardView: UIView {
     /// Hex, and ✕.
     var dictationBlockNotice: KeyboardStripNotice? {
         guard model.hasFullAccess, let block = model.dictationBlock else { return nil }
-        return KeyboardStripNotice(title: block.line, detail: "", button: block.opensHex ? String(localized: "Open Hex") : "", dismissible: true)
+        return KeyboardStripNotice(title: block.line, detail: "", button: block.action ?? "", dismissible: true)
     }
 
     /// The notice's ✕ puts away the notice that shows.
@@ -993,6 +994,7 @@ final class FullKeyboardView: UIView {
 
     func refreshRecordingPanel() {
         guard let panel = recordingPanel, showsRecording else { return }
+        panel.showsOffline = model.isOffline
         panel.update(
             phase: model.dotScopePhase,
             style: model.style
