@@ -62,7 +62,7 @@ struct ExperimentsSettingsPage: View {
 
     private var smartContextOn: Bool {
         _ = revision
-        return FullKeyboardSettings().smartContextAutocorrect && TypingLMHardwareGate.isEligible()
+        return FullKeyboardSettings().smartContextAutocorrect && TypingLMDownload.shared.isEligible
     }
 
     private var spatialAutocorrectOn: Bool {
@@ -461,7 +461,7 @@ struct ExperimentsSettingsPage: View {
                 title: String(localized: "Smart context autocorrect"),
                 detail: String(localized: "Understands the sentence to catch wrong words across languages"),
                 isOn: toggleBinding(
-                    { FullKeyboardSettings().smartContextAutocorrect && TypingLMHardwareGate.isEligible() },
+                    { FullKeyboardSettings().smartContextAutocorrect && TypingLMDownload.shared.isEligible },
                     { enabled in
                         FullKeyboardSettings().smartContextAutocorrect = enabled
                         if enabled {
@@ -472,11 +472,11 @@ struct ExperimentsSettingsPage: View {
                     }
                 )
             )
-            .disabled(!TypingLMHardwareGate.isEligible())
+            .disabled(!TypingLMDownload.shared.isEligible)
 
             // Its model's state while it is on, and wherever the model is still on the
             // iPhone, so Remove is always in reach; on an iPhone that can't run it, why.
-            if smartContextOn || !TypingLMHardwareGate.isEligible() || TypingLMDownload.shared.isInstalled {
+            if smartContextOn || !TypingLMDownload.shared.isEligible || TypingLMDownload.shared.isInstalled {
                 SmartContextStatus(download: TypingLMDownload.shared)
             }
 

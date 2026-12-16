@@ -144,40 +144,54 @@ nonisolated enum TypingLMModelStore {
     }
 }
 
-/// The iPhones the typing model runs on: 6 GB of memory or more (they report about 5.5 GB),
-/// the same line as the keyboard's speech model (`KeyboardParakeetSettings.fits`). A 4 GB
-/// iPhone's keyboard gets 60 to 70 MB in all, and keeps the typing models it has.
+/// The iPhones the typing model runs on: those whose keyboard iOS gives enough memory, as the
+/// keyboard measured it. An iPhone's own memory doesn't say: on iOS 27 a 6 GB iPhone's
+/// keyboard gets 77 MB and an 8 GB one's 177 MB.
 nonisolated enum TypingLMHardwareGate {
-    static let minimumPhysicalMemory: UInt64 = 5_000_000_000
+    /// Nil until the keyboard first opens with Full Access; the simulator's has no limit.
+    static var keyboardLimit: Int? {
+        #if targetEnvironment(simulator)
+        .max
+        #else
+        KeyboardParakeetSettings().keyboardLimit
+        #endif
+    }
 
-    static func isEligible(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Bool {
-        physicalMemory >= minimumPhysicalMemory
+    static func isEligible(keyboardLimit: Int? = TypingLMHardwareGate.keyboardLimit) -> Bool {
+        guard let keyboardLimit else { return false }
+        return keyboardLimit >= TypingLMBudget.requiredLimit
     }
 }
 
-/// What the typing model may cost the keyboard, whose memory iOS limits (131 to 177 MB on the
-/// iPhones that run it). Measured on a Mac with the trained weights, `.cpuAndNeuralEngine`:
-/// loaded, the model adds 13 MB to the footprint (its weights sit with the Neural Engine,
-/// outside the limit). The first load in a process is another matter: Core ML keeps its compiled
-/// copy in each process's own Caches, so the keyboard's first load compiles again whatever Hex
-/// did, and rises 21 MB with the release's 16-bit weights but 129 MB with 8-bit ones
-/// (`firstLoadRise`): those would fit only a keyboard with the highest limit that has just
-/// opened (33 MB of 177), which is why the release is not packed that way. A load that iOS
-/// ends anyway is not tried again (`KeyboardNeuralLM.interruptedFor`).
+/// What the typing model may cost the keyboard, whose memory iOS limits. On an iPhone 16 Pro
+/// the keyboard holds at most 24 MB without the model and the loaded model adds up to 27 MB
+/// (13 MB on a Mac), its weights being with the Neural Engine, outside the limit. The first
+/// load in a process, measured on a Mac with the trained weights and `.cpuAndNeuralEngine`,
+/// is another matter: Core ML keeps its compiled copy in each process's own Caches, so the
+/// keyboard's first load compiles again whatever Hex did, and rises 21 MB with the release's
+/// 16-bit weights but 129 MB with 8-bit ones (`firstLoadRise`): those would fit only a
+/// keyboard with the highest limit that has just opened (33 MB of 177), which is why the
+/// release is not packed that way. A load that iOS ends anyway is not tried again
+/// (`KeyboardNeuralLM.interruptedFor`).
 nonisolated enum TypingLMBudget {
     static let megabyte = 1_048_576
-    /// The keyboard limit below which it never loads, as the speech model's.
-    static var requiredLimit: Int { KeyboardParakeetBudget.requiredLimit }
-    /// Room left (`os_proc_available_memory`) before a load Core ML has compiled here before:
-    /// its 13 MB, the keyboard's own growth, and the 24 MB a transcription keeps.
-    static let loadHeadroom = 48 * megabyte
-    /// Room that must stay once it is loaded; with less, it is let go again.
-    static let loadedHeadroom = 24 * megabyte
+    /// The keyboard without the model.
+    static let keyboardFootprint = 24 * megabyte
+    static let loadedCost = 27 * megabyte
+    /// Room that must stay once it is loaded, for the keyboard's brief peaks (14 MB above its
+    /// footprint in its first hours); with less, it is let go again.
+    static let loadedHeadroom = 16 * megabyte
+    /// Room left (`os_proc_available_memory`) before a load Core ML has compiled here before.
+    static let loadHeadroom = loadedCost + loadedHeadroom
+    /// The keyboard limit below which it never loads.
+    static let requiredLimit = keyboardFootprint + loadHeadroom
     /// On top of a first load's rise.
     static let firstLoadMargin = 8 * megabyte
-    /// A keyboard limit under this (a 6 GB iPhone's 131 MB) gives the model up while the
-    /// keyboard dictates; above it both stay loaded.
+    /// A keyboard limit under this gives the model up while the keyboard dictates; above it
+    /// both stay loaded.
     static let yieldsBelowLimit = 160 * megabyte
+    /// The least the keyboard gets back when it gives the model up.
+    static let freedForDictation = 13 * megabyte
     /// After a memory warning, no new load in this process for this long.
     static let reloadAfterWarning: TimeInterval = 300
     /// The Neural Engine's memory must rise at least this much for a load to count as on it.
