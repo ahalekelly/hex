@@ -1520,7 +1520,7 @@ final class DotScopeHostView: UIView {
         guard bounds.width > 8, bounds.height > 8 else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.contents = simulation.image(scale: traitCollection.displayScale, look: look, isDark: isDark)
+        layer.contents = simulation.image(scale: max(1.0, traitCollection.displayScale), look: look, isDark: isDark)
         CATransaction.commit()
     }
 }
