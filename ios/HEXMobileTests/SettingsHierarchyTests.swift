@@ -84,20 +84,23 @@ final class SettingsHierarchyTests: XCTestCase {
         XCTAssertTrue(FullKeyboardSettings(defaults: defaults).coreHapticsKeyTicks)
 
         // The line under the switch, state by state, with the release's own size.
-        func line(_ state: TypingLMDownload.State, installed: Int64? = nil, eligible: Bool = true) -> String {
-            SmartContextStatus.line(eligible: eligible, state: state, installedBytes: installed)
+        func line(_ state: TypingLMDownload.State, installed: Int64? = nil, keyboardLimit: Int? = TypingLMBudget.requiredLimit) -> String {
+            SmartContextStatus.line(keyboardLimit: keyboardLimit, state: state, installedBytes: installed)
         }
         XCTAssertEqual(line(.idle), "Not downloaded · 69.5\u{00A0}MB")
         XCTAssertEqual(
-            SmartContextStatus.line(eligible: true, state: .idle, installedBytes: nil, downloadBytes: 35_000_000),
+            SmartContextStatus.line(keyboardLimit: TypingLMBudget.requiredLimit, state: .idle, installedBytes: nil, downloadBytes: 35_000_000),
             "Not downloaded · 35\u{00A0}MB"
         )
         XCTAssertEqual(line(.downloading(0.4)), "Downloading…")
         XCTAssertEqual(line(.preparing), "Preparing model…")
         XCTAssertEqual(line(.idle, installed: 72_000_000), "Ready")
         XCTAssertEqual(line(.failed("It didn't download."), installed: nil), "It didn't download.")
-        XCTAssertEqual(line(.idle, eligible: false), "Needs an iPhone with 6 GB of memory")
-        XCTAssertEqual(line(.downloading(0.4), eligible: false), "Needs an iPhone with 6 GB of memory")
+        XCTAssertEqual(
+            line(.downloading(0.4), keyboardLimit: TypingLMBudget.requiredLimit - 1),
+            "This iPhone's keyboard has 66 MB; the typing model needs 67 MB."
+        )
+        XCTAssertEqual(line(.idle, keyboardLimit: nil), "Use the Hex keyboard once with Full Access, then check back here.")
 
         // The release Hex downloads is one pinned file from Hex's own releases.
         let release = TypingLMModelStore.release
@@ -130,7 +133,7 @@ final class SettingsHierarchyTests: XCTestCase {
             TypingLMDownload(
                 defaults: defaults,
                 network: network,
-                isEligible: { eligible },
+                keyboardLimit: { eligible ? TypingLMBudget.requiredLimit : TypingLMBudget.requiredLimit - 1 },
                 isInstalled: { installed },
                 freeBytes: { freeBytes },
                 mayAutoDownloadInProcess: { true },
@@ -139,7 +142,7 @@ final class SettingsHierarchyTests: XCTestCase {
             )
         }
 
-        // Ineligible (< 5 GB RAM) iPhone never auto-starts.
+        // An iPhone whose keyboard has too little memory never auto-starts.
         let wifi = SpeechModelDownloadNetwork(defaults: defaults, isUnmetered: true, watchesConnection: false)
         let ineligible = makeDownloader(network: wifi, eligible: false)
         ineligible.startAutomaticallyIfNeeded()
