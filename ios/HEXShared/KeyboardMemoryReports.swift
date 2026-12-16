@@ -117,8 +117,9 @@ nonisolated struct KeyboardMemoryReports {
                 DispatchQueue.main.async {
                     let now = look()
                     queue.async {
+                        guard !timer.isCancelled else { return }
                         activity = now
-                        if sampled { KeyboardMemoryReports().labelLastSample(now) }
+                        if let sampled { KeyboardMemoryReports().label(sampleAt: sampled, now) }
                     }
                 }
             }
@@ -128,6 +129,11 @@ nonisolated struct KeyboardMemoryReports {
 
         deinit {
             timer.cancel()
+            // What the keyboard reached since the last look, before it goes unwatched.
+            queue.async {
+                _ = KeyboardMemoryReports().sampleIfDue()
+                activity = []
+            }
         }
     }
 
@@ -144,26 +150,32 @@ nonisolated struct KeyboardMemoryReports {
         reports.sample(vmInfo(), at: moment)
     }
 
-    /// Whether it took one.
-    private func sampleIfDue() -> Bool {
+    /// When it took one. Sharing turned off drops what this process kept.
+    private func sampleIfDue() -> Double? {
+        guard isEnabled else {
+            Self.process = nil
+            return nil
+        }
         let info = Self.vmInfo()
         if let last = Self.process?.samples.last, Int(info.ledger_phys_footprint_peak) < last.peak + Self.peakStep,
-           Date().timeIntervalSince1970 < last.at + Self.sampleInterval { return false }
-        guard isEnabled else { return false }
-        sample(info, at: nil)
-        return true
+           Date().timeIntervalSince1970 < last.at + Self.sampleInterval { return nil }
+        return sample(info, at: nil)
     }
 
-    private func labelLastSample(_ activity: Set<Activity>) {
-        guard var process = Self.process, let last = process.samples.indices.last,
+    private func label(sampleAt time: Double, _ activity: Set<Activity>) {
+        guard var process = Self.process, let last = process.samples.indices.last, process.samples[last].at == time,
               !activity.isSubset(of: process.samples[last].activity) else { return }
         process.samples[last].activity.formUnion(activity)
         Self.process = process
         store(process)
     }
 
-    private func sample(_ info: task_vm_info_data_t, at moment: Moment?) {
+    /// When it was taken.
+    @discardableResult
+    private func sample(_ info: task_vm_info_data_t, at moment: Moment?) -> Double {
         let time = Date().timeIntervalSince1970
+        // Read beside `info`: the footprint moves during the region walk.
+        let available = Int(os_proc_available_memory())
         let started = DispatchTime.now().uptimeNanoseconds
         let regions = Result { () throws(KeyboardMemoryRegions.KernelError) in try KeyboardMemoryRegions.bytesByTag() }
         let regionsMS = Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
@@ -188,12 +200,13 @@ nonisolated struct KeyboardMemoryReports {
         )
         let earlier = Self.process
         let process = Process(
-            start: earlier?.start ?? time, updated: time, limit: sample.footprint + Int(os_proc_available_memory()),
+            start: earlier?.start ?? time, updated: time, limit: sample.footprint + available,
             footprint: sample.footprint, peak: sample.peak, neural: max(sample.neuralOutside, earlier?.neural ?? 0),
             samples: ((earlier?.samples ?? []) + [sample]).suffix(Self.maxSamples)
         )
         Self.process = process
         Self.queue.async { KeyboardMemoryReports().store(process) }
+        return time
     }
 
     private static func vmInfo() -> task_vm_info_data_t {
