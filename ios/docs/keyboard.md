@@ -552,8 +552,7 @@ not be there.
   rather than assume it. The 67 MB limit is those 43 MB and the 24 MB the keyboard holds
   without the model. A memory warning lets the
   model go at once and nothing loads for 300 s; where the keyboard's limit is under 160 MB
-  it steps aside while the keyboard dictates and loads again after, and whether a dictation
-  can start in the keyboard counts the 13 MB that frees. A load that failed or
+  it steps aside while the keyboard dictates and loads again after. A load that failed or
   wasn't planned for the Neural Engine is not tried again in that keyboard, and one the
   keyboard did not live through (a note in the App Group) not for a week, or until the
   switch is turned off and on.
