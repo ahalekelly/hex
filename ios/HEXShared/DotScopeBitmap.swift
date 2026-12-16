@@ -163,7 +163,7 @@ private func packed(_ color: SIMD3<Float>) -> UInt32 {
 
 /// Composites two channels at a time, each with 16 bits to itself.
 private func blend(_ color: UInt32, alpha: Float, over pixel: inout UInt32) {
-    let alpha = UInt32(min(alpha, 1) * 256 + 0.5)
+    let alpha = UInt32(simd_clamp(alpha, 0, 1) * 256 + 0.5)
     let keep = 256 - alpha
     let mask: UInt32 = 0xFF00FF
     let half: UInt32 = 0x800080
