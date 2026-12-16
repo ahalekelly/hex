@@ -77,11 +77,6 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
         var available: Int
         /// The Neural Engine's memory for this process, outside the footprint iOS limits.
         var neural: Int
-        /// The highest footprint since the process started, as the kernel kept it.
-        var peak: Int
-        /// The footprint's graphics memory, and the part iOS holds compressed.
-        var graphics: Int
-        var compressed: Int
 
         var description: String {
             let mb = Double(TypingLMBudget.megabyte)
@@ -101,15 +96,12 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
             }
             let available = Int(os_proc_available_memory())
             guard result == KERN_SUCCESS else {
-                return Memory(footprint: 0, available: available, neural: 0, peak: 0, graphics: 0, compressed: 0)
+                return Memory(footprint: 0, available: available, neural: 0)
             }
             return Memory(
                 footprint: Int(info.phys_footprint),
                 available: available,
-                neural: Int(info.ledger_tag_neural_nofootprint + info.ledger_tag_neural_nofootprint_compressed),
-                peak: Int(info.ledger_phys_footprint_peak),
-                graphics: Int(info.ledger_tag_graphics_footprint + info.ledger_tag_graphics_footprint_compressed),
-                compressed: Int(info.compressed)
+                neural: Int(info.ledger_tag_neural_nofootprint + info.ledger_tag_neural_nofootprint_compressed)
             )
         }
     }
@@ -242,7 +234,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
             state = .unavailable(.memoryWarning)
             return had
         }
-        dispatch { [self] in runtime = nil }
+        dispatch { [self] in releaseRuntime() }
         if had {
             let sample = memory()
             note("typing model: released for a memory warning \(sample)")
@@ -270,7 +262,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
         }
         guard yielded else { return }
         dispatch { [self] in
-            runtime = nil
+            releaseRuntime()
             lock.withLock { yielding = false }
         }
         note("typing model: set aside for dictation \(measured)")
@@ -316,7 +308,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
             lastGaveUp = nil
             state = .unloaded
         }
-        dispatch { [self] in runtime = nil }
+        dispatch { [self] in releaseRuntime() }
     }
 
     /// For tests: returns once everything asked so far has run.
@@ -479,6 +471,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
             }
             guard let wanted else { return }
             runtime = loaded
+            KeyboardMemoryTally.count(.modelLoad)
             let loadSeconds = now().timeIntervalSince(started)
             note(String(
                 format: "typing model: loaded in %.2f s (%@) %@",
@@ -559,6 +552,12 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
         return total > 0 ? neural / total : 0
     }
 
+    private func releaseRuntime() {
+        guard runtime != nil else { return }
+        KeyboardMemoryReports.modelReleasing()
+        runtime = nil
+    }
+
     // MARK: - Predictions (on `queue`)
 
     private func prefetch(_ key: String, ticket: UInt64) {
@@ -602,6 +601,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
 
         /// The model's output for `ids` (at most the window, left-aligned, padded after).
         func rows(for ids: [Int32]) throws -> MLMultiArray {
+            KeyboardMemoryTally.count(.prediction)
             let window = KeyboardNeuralLM.window
             let shape = [1, NSNumber(value: window)]
             let input = try MLMultiArray(shape: shape, dataType: .int32)

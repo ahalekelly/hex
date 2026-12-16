@@ -6,6 +6,7 @@ import UIKit
 /// Dictation state comes from the same `KeyboardViewModel` the dictation bar uses.
 @MainActor
 final class FullKeyboardView: UIView {
+    private let counted = KeyboardMemoryTally.Alive(.fullKeyboard)
     let model: KeyboardViewModel
     let engine: FullKeyboardEngine
     weak var hostController: UIInputViewController? {

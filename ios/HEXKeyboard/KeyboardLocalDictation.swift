@@ -637,6 +637,7 @@ final class KeyboardLocalDictation {
             fail(UserFacingError.Context.microphone.fallback, detail: "No memory or slot for secondary capture web view")
             return nil
         }
+        KeyboardMemoryTally.count(.dictation)
         setSession(armed ? .armed(.capturing(state)) : .active(state))
         capture.onEvent = { [weak self] event in
             self?.handle(event, jobID: jobID, requestedAt: requestedAt)

@@ -9,7 +9,8 @@ final class KeyboardViewController: UIInputViewController {
     private let localDictation = KeyboardLocalDictation()
     private let connectivity = KeyboardConnectivity()
     private var pollTimer: Timer?
-    private var memoryReportTimer: Timer?
+    private let counted = KeyboardMemoryTally.Alive(.controller)
+    private var memorySampler: KeyboardMemoryReports.Sampler?
     private var appearedAt: TimeInterval = 0
     /// As of the last memory sample, to notice a load that came and went between two.
     private static var typingModelWasReady = false
@@ -196,16 +197,8 @@ final class KeyboardViewController: UIInputViewController {
         // dictation, by these.
         bridge.recordKeyboardShown(at: Date().timeIntervalSince1970)
         scheduleLaunchWork()
-        let memoryReports = KeyboardMemoryReports()
-        memoryReports.recordProcess(during: memoryActivity())
-        memoryReports.sendIfDue()
-        memoryReportTimer?.invalidate()
-        memoryReportTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                KeyboardMemoryReports().recordProcess(during: self.memoryActivity())
-            }
-        }
+        KeyboardMemoryTally.count(.appearance)
+        memorySampler = KeyboardMemoryReports.Sampler { [weak self] in self?.memoryActivity() ?? [] }
     }
 
     private func memoryActivity() -> Set<KeyboardMemoryReports.Activity> {
@@ -322,9 +315,7 @@ final class KeyboardViewController: UIInputViewController {
         endTypingLogSession(reason: "disappear", settleDictation: editContext)
         pollTimer?.invalidate()
         pollTimer = nil
-        memoryReportTimer?.invalidate()
-        memoryReportTimer = nil
-        KeyboardMemoryReports().recordProcess(during: memoryActivity())
+        memorySampler = nil
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -338,7 +329,7 @@ final class KeyboardViewController: UIInputViewController {
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         memoryWarned = true
-        KeyboardMemoryReports().recordProcess(during: memoryActivity())
+        KeyboardMemoryTally.count(.memoryWarning)
         // First: it is the cheapest of the keyboard's models to load again.
         KeyboardNeuralLM.shared.handleMemoryWarning()
         fullKeyboard?.handleMemoryWarning()

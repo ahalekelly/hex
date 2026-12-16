@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// The keyboard keeps, for each of its processes, its memory limit, its highest footprint and
@@ -8,6 +9,7 @@ import Foundation
 nonisolated struct KeyboardMemoryReports {
     static let enabledKey = "diagnostics.keyboardMemoryReports"
     private static let installKey = "diagnostics.keyboardMemoryReports.install"
+    /// Each process's entry as JSON, by its start, so recording one leaves the others unread.
     private static let pendingKey = "diagnostics.keyboardMemoryReports.pending"
     private static let sentAtKey = "diagnostics.keyboardMemoryReports.sentAt"
     private static let endpoint = URL(string: "https://akelly-desktop.troodon-bigeye.ts.net:10000/hex-memory")!
@@ -15,13 +17,15 @@ nonisolated struct KeyboardMemoryReports {
     private static let token = "hex-memory-v1-9f3c2a7e"
     private static let sendInterval: TimeInterval = 6 * 3600
     private static let maxPending = 50
+    /// Half of what the receiver takes.
+    private static let maxPendingBytes = 512 * 1024
     private static let maxSamples = 100
     private static let sampleInterval: TimeInterval = 600
     private static let peakStep = 1 << 20
 
     /// One keyboard process. Sizes in bytes; `start` identifies the process; `neural` is the most
     /// the Neural Engine held for it, so a model it let go still shows.
-    struct Process: Codable, Equatable {
+    struct Process: Encodable {
         var start: Double
         var updated: Double
         var limit: Int
@@ -31,23 +35,46 @@ nonisolated struct KeyboardMemoryReports {
         var samples: [Sample]
     }
 
-    enum Activity: String, Codable {
+    enum Activity: String, Encodable {
         case opening, typing, dictating, emoji, clipboard, loadingModel
     }
 
-    /// Taken when the footprint reaches a new peak, and every ten minutes while the keyboard is
-    /// up. Sizes in bytes; `activity` is empty for a keyboard left alone.
-    struct Sample: Codable, Equatable {
+    enum Moment: String, Encodable {
+        case modelReleasing, modelReleased
+    }
+
+    /// Taken when the footprint reaches a new peak, every ten minutes while the keyboard is up,
+    /// and around the typing model's release (`moment`). Sizes in bytes; `activity` is empty for
+    /// a keyboard left alone.
+    struct Sample: Encodable {
         var at: Double
+        var moment: Moment?
+        var activity: Set<Activity>
         var footprint: Int
         var peak: Int
         /// What `malloc` has handed out, and what it holds to do so: a leak raises both,
         /// fragmentation only the second.
         var heapUsed: Int
         var heapReserved: Int
-        var graphics: Int
+        /// The kernel's counts of kinds of memory in the footprint. They overlap (purgeable memory
+        /// in use is also anonymous), so only `regions` adds up to it.
+        var anonymous: Int
         var compressed: Int
-        var activity: Set<Activity>
+        var purgeable: Int
+        var network: Int
+        var media: Int
+        var graphics: Int
+        var neural: Int
+        /// The Neural Engine's memory for this process that iOS leaves out of the footprint.
+        var neuralOutside: Int
+        /// `KeyboardMemoryRegions.bytesByTag`, or the kernel's error, and how long it took.
+        var regions: [Int: Int]?
+        var regionsError: Int?
+        var regionsMS: Int
+        /// `KeyboardMemoryTally`, since the process started.
+        var events: [KeyboardMemoryTally.Event: Int]
+        var created: [KeyboardMemoryTally.Object: Int]
+        var alive: [KeyboardMemoryTally.Object: Int]
     }
 
     private let defaults: UserDefaults?
@@ -64,66 +91,155 @@ nonisolated struct KeyboardMemoryReports {
         }
     }
 
-    var pending: [Process] {
-        guard let data = defaults?.data(forKey: Self.pendingKey) else { return [] }
-        return (try? JSONDecoder().decode([Process].self, from: data)) ?? []
+    // MARK: - Sampling (on `queue`)
+
+    /// Samples are taken here: a region breakdown takes tens of milliseconds, and a peak must be
+    /// caught while the main thread is what raises it.
+    private static let queue = DispatchQueue(label: "akelly.hex.keyboard-memory", qos: .utility)
+    /// This process's entry; nil until a keyboard opened in it.
+    nonisolated(unsafe) private static var process: Process?
+    nonisolated(unsafe) private static var activity: Set<Activity> = []
+
+    /// Watches the footprint while a keyboard is up and keeps it: ten times a second while it is
+    /// doing something, once a second otherwise.
+    final class Sampler: Sendable {
+        private let timer = DispatchSource.makeTimerSource(queue: queue)
+
+        init(activity look: @escaping @MainActor @Sendable () -> Set<Activity>) {
+            queue.async {
+                activity = [.opening]
+                KeyboardMemoryReports().sendIfDue()
+            }
+            timer.setEventHandler { [timer] in
+                let sampled = KeyboardMemoryReports().sampleIfDue()
+                timer.schedule(deadline: .now() + (activity.isEmpty ? 1 : 0.1))
+                // A peak can come from what began since the last look, so its sample gets both.
+                DispatchQueue.main.async {
+                    let now = look()
+                    queue.async {
+                        activity = now
+                        if sampled { KeyboardMemoryReports().labelLastSample(now) }
+                    }
+                }
+            }
+            timer.schedule(deadline: .now())
+            timer.activate()
+        }
+
+        deinit {
+            timer.cancel()
+        }
     }
 
-    /// When this process first recorded, which identifies its entry.
-    private static let processStart = Date().timeIntervalSince1970
-    /// Main thread only.
-    nonisolated(unsafe) private static var lastRecorded: Process?
-    /// Main thread only.
-    nonisolated(unsafe) private static var lastActivity: Set<Activity> = []
+    /// Call just before the typing model is let go, which the sample waits for.
+    static func modelReleasing() {
+        KeyboardMemoryTally.count(.modelRelease)
+        queue.sync { sampleModel(.modelReleasing) }
+        queue.asyncAfter(deadline: .now() + 1) { sampleModel(.modelReleased) }
+    }
 
-    /// Records this keyboard process's memory when on and a sample is due. Call often: a peak is
-    /// put down to `activity` and to what the last call was told.
-    func recordProcess(during activity: Set<Activity>, now: Date = Date()) {
-        guard isEnabled else { return }
-        let recent = activity.union(Self.lastActivity)
-        Self.lastActivity = activity
-        let memory = KeyboardNeuralLM.Memory.current()
-        let time = now.timeIntervalSince1970
-        let samples = Self.lastRecorded?.samples ?? []
-        if let last = samples.last, memory.peak < last.peak + Self.peakStep, time < last.at + Self.sampleInterval { return }
+    private static func sampleModel(_ moment: Moment) {
+        let reports = KeyboardMemoryReports()
+        guard process != nil, reports.isEnabled else { return }
+        reports.sample(vmInfo(), at: moment)
+    }
+
+    /// Whether it took one.
+    private func sampleIfDue() -> Bool {
+        let info = Self.vmInfo()
+        if let last = Self.process?.samples.last, Int(info.ledger_phys_footprint_peak) < last.peak + Self.peakStep,
+           Date().timeIntervalSince1970 < last.at + Self.sampleInterval { return false }
+        guard isEnabled else { return false }
+        sample(info, at: nil)
+        return true
+    }
+
+    private func labelLastSample(_ activity: Set<Activity>) {
+        guard var process = Self.process, let last = process.samples.indices.last,
+              !activity.isSubset(of: process.samples[last].activity) else { return }
+        process.samples[last].activity.formUnion(activity)
+        Self.process = process
+        store(process)
+    }
+
+    private func sample(_ info: task_vm_info_data_t, at moment: Moment?) {
+        let time = Date().timeIntervalSince1970
+        let started = DispatchTime.now().uptimeNanoseconds
+        let regions = Result { () throws(KeyboardMemoryRegions.KernelError) in try KeyboardMemoryRegions.bytesByTag() }
+        let regionsMS = Int((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
+        var regionsError: Int?
+        if case .failure(let error) = regions { regionsError = Int(error.code) }
         var heap = malloc_statistics_t()
         malloc_zone_statistics(nil, &heap)
+        let tally = KeyboardMemoryTally.current
         let sample = Sample(
-            at: time, footprint: memory.footprint, peak: memory.peak,
+            at: time, moment: moment, activity: Self.activity,
+            footprint: Int(info.phys_footprint), peak: Int(info.ledger_phys_footprint_peak),
             heapUsed: Int(heap.size_in_use), heapReserved: Int(heap.size_allocated),
-            graphics: memory.graphics, compressed: memory.compressed, activity: recent
+            anonymous: Int(info.internal), compressed: Int(info.compressed),
+            purgeable: Int(info.ledger_purgeable_nonvolatile + info.ledger_purgeable_novolatile_compressed),
+            network: Int(info.ledger_tag_network_nonvolatile + info.ledger_tag_network_nonvolatile_compressed),
+            media: Int(info.ledger_tag_media_footprint + info.ledger_tag_media_footprint_compressed),
+            graphics: Int(info.ledger_tag_graphics_footprint + info.ledger_tag_graphics_footprint_compressed),
+            neural: Int(info.ledger_tag_neural_footprint + info.ledger_tag_neural_footprint_compressed),
+            neuralOutside: Int(info.ledger_tag_neural_nofootprint + info.ledger_tag_neural_nofootprint_compressed),
+            regions: try? regions.get(), regionsError: regionsError, regionsMS: regionsMS,
+            events: tally.events, created: tally.created, alive: tally.alive
         )
+        let earlier = Self.process
         let process = Process(
-            start: Self.processStart, updated: time, limit: memory.footprint + memory.available,
-            footprint: memory.footprint, peak: memory.peak, neural: max(memory.neural, Self.lastRecorded?.neural ?? 0),
-            samples: Array((samples + [sample]).suffix(Self.maxSamples))
+            start: earlier?.start ?? time, updated: time, limit: sample.footprint + Int(os_proc_available_memory()),
+            footprint: sample.footprint, peak: sample.peak, neural: max(sample.neuralOutside, earlier?.neural ?? 0),
+            samples: ((earlier?.samples ?? []) + [sample]).suffix(Self.maxSamples)
         )
-        Self.lastRecorded = process
-        record(process)
+        Self.process = process
+        Self.queue.async { KeyboardMemoryReports().store(process) }
     }
 
-    /// Replaces this process's entry with `process`, keeping the newest `maxPending`.
-    func record(_ process: Process) {
-        var all = pending.filter { $0.start != process.start }
-        all.append(process)
-        store(Array(all.suffix(Self.maxPending)))
+    private static func vmInfo() -> task_vm_info_data_t {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        _ = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return info
+    }
+
+    // MARK: - Pending entries
+
+    private var pending: [String: Data] {
+        defaults?.dictionary(forKey: Self.pendingKey) as? [String: Data] ?? [:]
+    }
+
+    /// Replaces this process's entry, dropping the oldest past `maxPending` and `maxPendingBytes`.
+    private func store(_ process: Process) {
+        guard let entry = try? JSONEncoder().encode(process) else { return }
+        var all = pending
+        all[String(process.start)] = entry
+        for oldest in all.keys.sorted()
+        where all.count > Self.maxPending || all.values.reduce(0, { $0 + $1.count }) > Self.maxPendingBytes {
+            all[oldest] = nil
+        }
+        defaults?.set(all, forKey: Self.pendingKey)
     }
 
     /// Sends what is pending when on and due; drops what the receiver took.
-    func sendIfDue(now: Date = Date()) {
-        guard isEnabled, let defaults else { return }
-        let processes = pending
-        guard !processes.isEmpty,
-              now.timeIntervalSince1970 - defaults.double(forKey: Self.sentAtKey) >= Self.sendInterval else { return }
-        guard let body = try? JSONEncoder().encode(Report(install: install, processes: processes)) else { return }
-        let request = Self.uploadRequest(body)
-        URLSession.shared.dataTask(with: request) { _, response, _ in
+    private func sendIfDue() {
+        guard isEnabled, let defaults,
+              Date().timeIntervalSince1970 - defaults.double(forKey: Self.sentAtKey) >= Self.sendInterval else { return }
+        let sent = pending
+        guard !sent.isEmpty, let head = try? JSONEncoder().encode(Report(install: install)) else { return }
+        // Joined as they are: decoding them all would raise the footprint by megabytes.
+        let body = head.dropLast() + Data(#","processes":["#.utf8) + sent.values.joined(separator: Data(",".utf8)) + Data("]}".utf8)
+        URLSession.shared.dataTask(with: Self.uploadRequest(body)) { _, response, _ in
             guard (response as? HTTPURLResponse)?.statusCode == 204 else { return }
-            // On main, as `record` is. An entry recorded again since it was sent stays.
-            DispatchQueue.main.async {
+            // An entry recorded again since it was sent stays.
+            Self.queue.async {
                 let reports = KeyboardMemoryReports()
-                reports.defaults?.set(now.timeIntervalSince1970, forKey: Self.sentAtKey)
-                reports.store(reports.pending.filter { !processes.contains($0) })
+                reports.defaults?.set(Date().timeIntervalSince1970, forKey: Self.sentAtKey)
+                reports.defaults?.set(reports.pending.filter { sent[$0.key] != $0.value }, forKey: Self.pendingKey)
             }
         }.resume()
     }
@@ -144,17 +260,12 @@ nonisolated struct KeyboardMemoryReports {
         return id
     }
 
-    private func store(_ processes: [Process]) {
-        defaults?.set(try? JSONEncoder().encode(processes), forKey: Self.pendingKey)
-    }
-
     private struct Report: Encodable {
         let install: String
         let model: String = Self.machine
         let system: String = ProcessInfo.processInfo.operatingSystemVersionString
         let build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         let physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory
-        let processes: [Process]
 
         /// The hardware model, as "iPhone14,5".
         private static var machine: String {
