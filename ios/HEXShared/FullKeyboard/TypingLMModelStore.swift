@@ -190,8 +190,6 @@ nonisolated enum TypingLMBudget {
     /// A keyboard limit under this gives the model up while the keyboard dictates; above it
     /// both stay loaded.
     static let yieldsBelowLimit = 160 * megabyte
-    /// The least the keyboard gets back when it gives the model up.
-    static let freedForDictation = 13 * megabyte
     /// After a memory warning, no new load in this process for this long.
     static let reloadAfterWarning: TimeInterval = 300
     /// The Neural Engine's memory must rise at least this much for a load to count as on it.
