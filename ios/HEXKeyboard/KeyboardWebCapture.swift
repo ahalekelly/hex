@@ -91,6 +91,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     }
 
     var onEvent: ((Event) -> Void)?
+    private let counted = KeyboardMemoryTally.Alive(.capture)
     private let webView: WKWebView
     private var isLoaded = false
     private var startWhenLoaded = false
