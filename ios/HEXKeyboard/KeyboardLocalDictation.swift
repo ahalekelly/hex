@@ -305,15 +305,9 @@ final class KeyboardLocalDictation {
     }
 
     var hasMemoryToStart: Bool {
-        let warm = (capture ?? Self.sharedCapture) != nil
-        return Self.hasRoom(warm ? Self.restartHeadroomNeeded : Self.startHeadroomNeeded)
-    }
-
-    /// Whether a dictation has `needed` bytes below the limit, counting what the typing model
-    /// gives up for it.
-    private static func hasRoom(_ needed: Int) -> Bool {
         let headroom = os_proc_available_memory()
-        return headroom == 0 || headroom + KeyboardNeuralLM.shared.roomForDictation >= needed
+        let warm = (capture ?? Self.sharedCapture) != nil
+        return headroom == 0 || headroom >= (warm ? Self.restartHeadroomNeeded : Self.startHeadroomNeeded)
     }
 
     var isActive: Bool { phase.isActive }
@@ -384,7 +378,11 @@ final class KeyboardLocalDictation {
         }
         // Cap secondary dedicated WKWebViews to 1 and enforce start headroom so duplicate VCs
         // cannot trigger a 60 MB extension jetsam.
-        guard Self.dedicatedCaptures.isEmpty, Self.hasRoom(Self.startHeadroomNeeded) else { return nil }
+        let headroom = os_proc_available_memory()
+        guard Self.dedicatedCaptures.isEmpty,
+              headroom == 0 || headroom >= Self.startHeadroomNeeded else {
+            return nil
+        }
         let dedicated = KeyboardWebCapture(host: host)
         capture = dedicated
         Self.dedicatedCaptures[ownerID] = dedicated

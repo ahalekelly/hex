@@ -101,7 +101,6 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         )
         XCTAssertEqual(model.status, .unloaded)
         XCTAssertNil(model.snapshot(leftContext: "how can we fix "))
-        XCTAssertEqual(model.roomForDictation, 0)
 
         // Nothing installed: nothing loads, and the next try looks again.
         model.warmUp()
@@ -164,51 +163,6 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         model.yieldForDictation()
         model.resumeAfterDictation()
         XCTAssertEqual(model.status, .unavailable(.loadFailed))
-    }
-
-    /// A dictation counts the memory the model gives up for it until iOS does. Opt-in:
-    /// `HEX_TYPING_LM_DIR` names the model's folder.
-    func testTypingModelCountsAsRoomForADictationOnlyWhileATightKeyboardHoldsIt() throws {
-        guard let path = ProcessInfo.processInfo.environment["HEX_TYPING_LM_DIR"], !path.isEmpty else {
-            throw XCTSkip("set HEX_TYPING_LM_DIR to a folder with the compiled model and tokenizer.json")
-        }
-        let installed = try XCTUnwrap(TypingLMModelStore.installed(in: URL(fileURLWithPath: path, isDirectory: true), requiresMarker: false))
-        let suite = "KeyboardRuntimeFixesTests-typing-room-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        final class World: @unchecked Sendable {
-            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0)
-        }
-        let world = World()
-        let model = KeyboardNeuralLM(locate: { installed }, memory: { world.memory }, shared: defaults, local: defaults, requiresNeuralEngine: false)
-        model.warmUp()
-        model.waitUntilIdle()
-        XCTAssertEqual(model.status, .ready)
-        let mb = TypingLMBudget.megabyte
-        func room(footprint: Int, available: Int) -> Int {
-            world.memory.footprint = footprint * mb
-            world.memory.available = available * mb
-            return model.roomForDictation
-        }
-        XCTAssertEqual(room(footprint: 47, available: 0), 0, "no limit")
-        XCTAssertEqual(room(footprint: 47, available: 113), 0, "160 MB keeps the model")
-        XCTAssertEqual(room(footprint: 47, available: 20), 13 * mb)
-
-        // Given up while a prediction runs: counted until the model is really gone.
-        let answered = DispatchSemaphore(value: 0)
-        let resume = DispatchSemaphore(value: 0)
-        model.setBoundaryObserver { _ in
-            answered.signal()
-            resume.wait()
-        }
-        model.prefetchBoundary(leftContext: "how can we fix ")
-        answered.wait()
-        model.yieldForDictation()
-        XCTAssertEqual(model.status, .yielded)
-        XCTAssertEqual(model.roomForDictation, 13 * mb)
-        resume.signal()
-        model.waitUntilIdle()
-        XCTAssertEqual(model.roomForDictation, 0)
     }
 
     /// The real model against the scores its exporter wrote beside it (`reference.json`, from
