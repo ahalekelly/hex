@@ -1,4 +1,3 @@
-import Metal
 import QuartzCore
 import simd
 import SwiftUI
@@ -218,7 +217,7 @@ nonisolated struct DotScopeTuning: Equatable, Sendable {
         return t
     }
 
-    /// Returns a copy whose grid is pixel-snapped to a real Metal drawable (`DotScopeGrid`).
+    /// Returns a copy whose grid is pixel-snapped to the view's bitmap (`DotScopeGrid`).
     func fitted(pixelWidth: Int, pixelHeight: Int, scale rawScale: Float) -> DotScopeTuning {
         guard fitsBounds, pixelWidth > 8, pixelHeight > 8 else { return self }
         let scale = max(1.0, rawScale)
@@ -508,7 +507,6 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
     private var bright1: [Float] = []
     private var field = Field()
     var dots: [SIMD2<Float>] { field.dots }
-    var packedDots: [SIMD2<UInt16>] { field.packedDots }
 
     private var grid: Float = 0
     private var widthSpring = DotSpring(at: startWidth)
@@ -1073,7 +1071,6 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
         var tail0: [Float] = []
         var tail1: [Float] = []
         var dots: [SIMD2<Float>] = []
-        var packedDots: [SIMD2<UInt16>] = []
 
         init() {}
 
@@ -1083,7 +1080,6 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
             tail0 = head0
             tail1 = head0
             dots = Array(repeating: .zero, count: dotCount)
-            packedDots = Array(repeating: .zero, count: dotCount)
         }
 
         private static let lanes = SIMD8<Float>(0, 1, 2, 3, 4, 5, 6, 7)
@@ -1135,10 +1131,6 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
                         let fresh = min(1.0, max(0.0, nowSum / max(totalSum, 1e-4)))
 
                         dots[n] = SIMD2<Float>(power, fresh)
-                        packedDots[n] = SIMD2<UInt16>(
-                            UInt16((power * 65535.0).rounded()),
-                            UInt16((fresh * 65535.0).rounded())
-                        )
                     }
                 }
             }
@@ -1169,7 +1161,7 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
     }
 }
 
-// MARK: - Metal GPU Pipeline (`DotScopeView` & `DotSwipeCueView`)
+// MARK: - `DotScopeView`
 
 enum DotScopePhase: Equatable, Sendable {
     case hidden
@@ -1180,20 +1172,6 @@ enum DotScopePhase: Equatable, Sendable {
     case failed
 }
 
-private struct DotScopeMetalUniforms {
-    var metrics0: SIMD4<Float>
-    var metrics1: SIMD4<Float>
-    var metrics2: SIMD4<Float>
-    var state: SIMD4<Float>
-    var window: SIMD4<Float>
-    var base: SIMD4<Float>
-    var core: SIMD4<Float>
-    var plate: SIMD4<Float>
-    var rim: SIMD4<Float>
-    var shadow: SIMD4<Float>
-    var look: SIMD4<Float>
-}
-
 /// How the dots are drawn: OpenCode iOS's bar look, or the keyboard strip's: the desktop HUD's
 /// dots (`src/rune_hud.wgsl`) without their bloom, with a soft glow under the lit trace.
 enum DotScopeLook: Equatable {
@@ -1202,94 +1180,6 @@ enum DotScopeLook: Equatable {
 
     /// The glow under the strip's trace, half as strong as it was first drawn.
     static let stripGlow: Float = 0.5
-
-    var uniform: SIMD4<Float> {
-        switch self {
-        case .ios: SIMD4<Float>(0, 0, 0, 0)
-        case .strip: SIMD4<Float>(1, Self.stripGlow, 0, 0)
-        }
-    }
-}
-
-struct DotSwipeCueMetalUniforms {
-    var metrics: SIMD4<Float>
-    var grid: SIMD4<Float>
-    var base: SIMD4<Float>
-    var core: SIMD4<Float>
-}
-
-@MainActor
-final class DotScopeMetalPipeline {
-    static let shared: DotScopeMetalPipeline? = DotScopeMetalPipeline()
-
-    let device: MTLDevice
-    let queue: MTLCommandQueue
-    let scopePipeline: MTLRenderPipelineState
-
-    private let vertexFunction: MTLFunction
-    private let swipeFragmentFunction: MTLFunction?
-    private var cachedSwipePipeline: MTLRenderPipelineState?
-    private var didAttemptSwipePipeline = false
-
-    /// Built on first use. Only the main app's home-indicator cue draws it, so
-    /// the keyboard extension never compiles a second render pipeline.
-    var swipePipeline: MTLRenderPipelineState? {
-        if !didAttemptSwipePipeline {
-            didAttemptSwipePipeline = true
-            cachedSwipePipeline = makeSwipePipeline()
-        }
-        return cachedSwipePipeline
-    }
-
-    private init?() {
-        guard let device = MTLCreateSystemDefaultDevice(),
-              let queue = device.makeCommandQueue() else {
-            return nil
-        }
-        let bundle = Bundle(for: DotScopeHostView.self)
-        guard let library = (try? device.makeDefaultLibrary(bundle: bundle)) ?? device.makeDefaultLibrary(),
-              let vertex = library.makeFunction(name: "dot_scope_vertex"),
-              let scopeFragment = library.makeFunction(name: "dot_scope_fragment") else {
-            return nil
-        }
-
-        let scopeDesc = MTLRenderPipelineDescriptor()
-        scopeDesc.label = "Hex DotScope"
-        scopeDesc.vertexFunction = vertex
-        scopeDesc.fragmentFunction = scopeFragment
-        scopeDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
-
-        guard let scopePipeline = try? device.makeRenderPipelineState(descriptor: scopeDesc) else {
-            return nil
-        }
-
-        self.device = device
-        self.queue = queue
-        self.scopePipeline = scopePipeline
-        self.vertexFunction = vertex
-        self.swipeFragmentFunction = library.makeFunction(name: "dot_swipe_cue_fragment")
-    }
-
-    private func makeSwipePipeline() -> MTLRenderPipelineState? {
-        guard let swipeFragmentFunction = self.swipeFragmentFunction else { return nil }
-        let desc = MTLRenderPipelineDescriptor()
-        desc.label = "Hex DotSwipeCue"
-        desc.vertexFunction = vertexFunction
-        desc.fragmentFunction = swipeFragmentFunction
-        desc.colorAttachments[0].pixelFormat = .bgra8Unorm
-        return try? device.makeRenderPipelineState(descriptor: desc)
-    }
-}
-
-extension CAMetalLayer {
-    /// Keeps the Metal Performance HUD (Settings › Developer › Graphics HUD) off Hex's dot
-    /// layers. It draws inside a layer, at its top right: on the home well its frame-rate
-    /// readout sat under the Dictate pill, which looked like a second label (TestFlight build
-    /// 56, "UI bug"). A launch with `MTL_HUD_ENABLED=1`, as from Xcode, keeps it.
-    func hidesDeveloperHUD() {
-        guard ProcessInfo.processInfo.environment["MTL_HUD_ENABLED"] != "1" else { return }
-        developerHUDProperties = ["mode": "disabled"]
-    }
 }
 
 final class DisplayLinkProxy: NSObject {
@@ -1301,20 +1191,14 @@ final class DisplayLinkProxy: NSObject {
     }
 }
 
-// MARK: - `DotScopeView`
-
 @MainActor
 final class DotScopeHostView: UIView {
-    override static var layerClass: AnyClass { CAMetalLayer.self }
-
     private let simulation: DotScopeSimulation
     private var requestedTuning: DotScopeTuning
     private var hasFittedInitialLayout = false
-    private let dotBuffer: MTLBuffer?
     private let proxy = DisplayLinkProxy()
     private var displayLink: CADisplayLink?
     private var lastTargetTimestamp: CFTimeInterval?
-    private var ringIndex = 0
     private var hasSeededSnapshot = false
     private var visibilityObservations: [NSKeyValueObservation] = []
     private var visibilityRefreshScheduled = false
@@ -1329,14 +1213,6 @@ final class DotScopeHostView: UIView {
     var isDark = true {
         didSet {
             if isDark != oldValue {
-                renderCurrentFrame()
-            }
-        }
-    }
-
-    var drawPlate = true {
-        didSet {
-            if drawPlate != oldValue {
                 renderCurrentFrame()
             }
         }
@@ -1362,50 +1238,26 @@ final class DotScopeHostView: UIView {
     var debugIsPaused: Bool { displayLink?.isPaused ?? true }
     var debugPose: DotScopePose { simulation.pose }
 
-    private var metalLayer: CAMetalLayer {
-        // swiftlint:disable:next force_cast
-        layer as! CAMetalLayer
-    }
-
-    init(tuning: DotScopeTuning, maximumDrawableCount: Int = 3) {
+    init(tuning: DotScopeTuning) {
         self.requestedTuning = tuning
         self.simulation = DotScopeSimulation(tuning: tuning)
-        if let gpu = DotScopeMetalPipeline.shared {
-            self.dotBuffer = gpu.device.makeBuffer(
-                length: DotScopeTuning.maxDots * MemoryLayout<SIMD2<UInt16>>.stride * 3,
-                options: .storageModeShared
-            )
-        } else {
-            self.dotBuffer = nil
-        }
         super.init(frame: .zero)
 
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false
 
-        if let gpu = DotScopeMetalPipeline.shared {
-            metalLayer.device = gpu.device
-            metalLayer.pixelFormat = .bgra8Unorm
-            metalLayer.isOpaque = false
-            metalLayer.framebufferOnly = true
-            metalLayer.allowsNextDrawableTimeout = false
-            metalLayer.hidesDeveloperHUD()
-            metalLayer.maximumDrawableCount = max(2, min(3, maximumDrawableCount))
-            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        }
-
         proxy.tickHandler = { [weak self] link in
             self?.stepAndRender(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp)
         }
     }
 
-    /// Releases the display link and shrinks Metal drawables so keyboard extensions reclaim IOSurfaces.
+    /// Releases the display link and the bitmap.
     func tearDown() {
         displayLink?.invalidate()
         displayLink = nil
         visibilityObservations.removeAll()
-        metalLayer.drawableSize = CGSize(width: 1, height: 1)
+        layer.contents = nil
     }
 
     @available(*, unavailable)
@@ -1500,14 +1352,7 @@ final class DotScopeHostView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let scale = max(1.0, traitCollection.displayScale)
-        metalLayer.contentsScale = scale
-        let pixelSize = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
-        let sizeChanged = metalLayer.drawableSize != pixelSize
-        if sizeChanged {
-            metalLayer.drawableSize = pixelSize
-        }
-        if pixelSize.width > 8 && pixelSize.height > 8 {
+        if bounds.width > 8 && bounds.height > 8 {
             let isFirstFit = !hasFittedInitialLayout
             hasFittedInitialLayout = true
             // Jump inset springs ONLY on the very first fit from zero; subsequent layout passes glide smoothly.
@@ -1518,9 +1363,7 @@ final class DotScopeHostView: UIView {
         }
         seedForSnapshotIfNeeded()
         updateAnimatingState()
-        if sizeChanged || displayLink?.isPaused != false {
-            renderCurrentFrame(withTransaction: sizeChanged && UIView.inheritedAnimationDuration > 0)
-        }
+        renderCurrentFrame()
     }
 
     private func ensureDisplayLink() {
@@ -1673,101 +1516,18 @@ final class DotScopeHostView: UIView {
         }
     }
 
-    private func renderCurrentFrame(withTransaction: Bool = false) {
-        guard bounds.width > 1, bounds.height > 1,
-              let gpu = DotScopeMetalPipeline.shared,
-              let dotBuffer else {
-            return
-        }
-        if metalLayer.presentsWithTransaction != withTransaction {
-            metalLayer.presentsWithTransaction = withTransaction
-        }
-        guard let drawable = metalLayer.nextDrawable(),
-              let commandBuffer = gpu.queue.makeCommandBuffer() else {
-            return
-        }
-
-        let pose = simulation.pose
-        let palette = switch look {
-        case .ios: DotScopePalette.palette(isDark: isDark, pose: pose, saturation: simulation.tuning.saturation)
-        case .strip: DotScopePalette.strip(isDark: isDark, pose: pose, saturation: simulation.tuning.saturation)
-        }
-        let scale = Float(max(1.0, metalLayer.contentsScale))
-        let resX = Float(metalLayer.drawableSize.width)
-        let resY = Float(metalLayer.drawableSize.height)
-        let curveFlag: Float = simulation.tuning.fitsBounds ? 1.0 : 0.0
-
-        var uniforms = DotScopeMetalUniforms(
-            metrics0: SIMD4<Float>(resX, resY, scale, simulation.tuning.spacing),
-            metrics1: SIMD4<Float>(pose.width, pose.height, pose.opacity, pose.scale),
-            metrics2: SIMD4<Float>(
-                pose.softness,
-                Float(simulation.columns),
-                Float(simulation.rows),
-                pose.height * 0.5
-            ),
-            state: SIMD4<Float>(pose.glow, pose.grid, pose.live, isDark ? 1.0 : 0.0),
-            window: SIMD4<Float>(
-                pose.leadingInset,
-                pose.trailingInset,
-                simulation.tuning.windowFade,
-                curveFlag
-            ),
-            base: SIMD4<Float>(palette.base.x, palette.base.y, palette.base.z, drawPlate ? 1.0 : 0.0),
-            core: SIMD4<Float>(palette.core.x, palette.core.y, palette.core.z, pose.cool),
-            plate: palette.plate,
-            rim: palette.rim,
-            shadow: palette.shadow,
-            look: look.uniform
-        )
-
-        let slotStride = DotScopeTuning.maxDots * MemoryLayout<SIMD2<UInt16>>.stride
-        let slotOffset = ringIndex * slotStride
-        ringIndex = (ringIndex + 1) % 3
-
-        let packed = simulation.packedDots
-        if !packed.isEmpty {
-            let dst = dotBuffer.contents().advanced(by: slotOffset)
-            packed.withUnsafeBytes { raw in
-                if let baseAddr = raw.baseAddress {
-                    memcpy(dst, baseAddr, min(slotStride, raw.count))
-                }
-            }
-        }
-
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = drawable.texture
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-
-        if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
-            encoder.setRenderPipelineState(gpu.scopePipeline)
-            encoder.setFragmentBytes(
-                &uniforms,
-                length: MemoryLayout<DotScopeMetalUniforms>.stride,
-                index: 0
-            )
-            encoder.setFragmentBuffer(dotBuffer, offset: slotOffset, index: 1)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            encoder.endEncoding()
-        }
-
-        if withTransaction {
-            commandBuffer.commit()
-            commandBuffer.waitUntilScheduled()
-            drawable.present()
-        } else {
-            commandBuffer.present(drawable)
-            commandBuffer.commit()
-        }
+    private func renderCurrentFrame() {
+        guard bounds.width > 8, bounds.height > 8 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contents = simulation.image(scale: traitCollection.displayScale, look: look, isDark: isDark)
+        CATransaction.commit()
     }
 }
 
 struct DotScopeView: UIViewRepresentable {
     var phase: DotScopePhase
-    var tuning: DotScopeTuning = .hud
-    var drawPlate: Bool = true
+    var tuning: DotScopeTuning
     var demoVoice: Bool = ProcessInfo.processInfo.arguments.contains("--snap-state")
     var loudnessProvider: (() -> Float)? = nil
 
@@ -1780,7 +1540,6 @@ struct DotScopeView: UIViewRepresentable {
         view.isDark = colorScheme == .dark
         view.useDemoVoice = demoVoice
         view.loudnessProvider = loudnessProvider
-        view.drawPlate = drawPlate
         view.phase = phase
         return view
     }
@@ -1791,7 +1550,6 @@ struct DotScopeView: UIViewRepresentable {
         uiView.useDemoVoice = demoVoice
         uiView.loudnessProvider = loudnessProvider
         uiView.updateTuning(tuning)
-        uiView.drawPlate = drawPlate
         uiView.phase = phase
         uiView.scheduleVisibilityRefresh()
     }

@@ -287,10 +287,9 @@ final class KeyboardLocalDictation {
 
     /// Memory left below iOS's limit for this keyboard that the first dictation needs to start:
     /// the capture web view, its page and WebKit's first use (7–11 MB in the simulator with
-    /// the recording screen), the Metal scope's device and pipeline (about 3.5 MB of GPU
-    /// memory the simulator doesn't count) and drawables, with margin. iOS ends a keyboard
-    /// that passes its limit, which varies by model (testers' 4 GB iPhones hit it), and
-    /// switches to the system keyboard; short of this, Dictate opens Hex instead.
+    /// the recording screen), with margin. iOS ends a keyboard that passes its limit, which
+    /// varies by model (testers' 4 GB iPhones hit it), and switches to the system keyboard;
+    /// short of this, Dictate opens Hex instead.
     static let startHeadroomNeeded = 32 * 1_048_576
     /// Later dictations reuse the loaded web view, so only the capture and recording screen
     /// start (1–5 MB in the simulator on the dictation bar; up to 8 MB on the full keyboard,

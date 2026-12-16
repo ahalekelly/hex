@@ -297,8 +297,8 @@ What the simulator proves and what only a physical iPhone can.
   without, and its first dictation reaches 30.8–31.8 MB within 3 s of the tap
   (peak 32.1–33.0 MB, so about 13 MB); the dictation bar rests at 20.7–20.8 MB
   and its first dictation reaches 27.3–27.9 MB (about 7 MB). Later dictations
-  add 1–5 MB. The 32 and 24 MB thresholds rest on that plus the Metal scope's
-  GPU memory, not on an iPhone's; `keyboard-capture-probe.log` records each
+  add 1–5 MB. The 32 and 24 MB thresholds rest on that plus a margin, not on
+  an iPhone's memory; `keyboard-capture-probe.log` records each
   step's footprint, peak and headroom, and keeps only its newest 256 KB once it
   passes 512 KB.
 - **Without Full Access:** Verified in the simulator with the keyboard in a

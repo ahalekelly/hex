@@ -1717,22 +1717,23 @@ binary-searches it in place (about 0.7 MB on the heap), loading it on the first
 emoji key press or word typed in a field that takes emoji. Emoji newer than 15.1 are listed only where the
 emoji font draws them. Nothing leaves the iPhone.
 
-## GPU Dot Scope (`HEXShared/DotScope.swift`, `DotScopeShader.metal`)
+## Dot Scope (`HEXShared/DotScope.swift`, `DotScopeBitmap.swift`)
 
 Both `HEXMobile` and `HEXKeyboard` render Hex's desktop menu-bar braided
-oscilloscope (`src/rune_hud/dot_scope.rs`, `src/rune_hud.wgsl`) at native display
-refresh via `CAMetalLayer` + `CADisplayLink`, pausing at 0% CPU/GPU once
-settled in idle. The keyboard extension mounts it only while a capture or
+oscilloscope (`src/rune_hud/dot_scope.rs`, `src/rune_hud.wgsl`) on a
+`CADisplayLink`, pausing at 0% CPU once settled in idle. Each frame is a bitmap
+drawn on the CPU and set as the layer's contents. `HEXKeyboard` must not render
+with Metal: doing so at all costs about 30 MB of GPU driver memory, and some
+iPhones allow a keyboard 77 MB. Code that uses Metal, such as the app's
+home-indicator swipe cue (`HomeSwipeCue.swift`), therefore lives in `HEXMobile`,
+not `HEXShared`. The keyboard extension mounts the scope only while a capture or
 transcription is active and shows a static `Canvas` dot row at rest, so a
-fresh keyboard process builds no Metal device, pipeline, layer, display
-link, or idle pre-roll before its first frame; the app's docked keyboard
-preview keeps the live scope. The home-indicator swipe cue's pipeline is
-compiled on first use, which only the app shows. Both layers turn off the Metal
-Performance HUD (Settings › Developer › Graphics HUD), which would draw its frame
-rate under the home well's Dictate pill, unless launched with `MTL_HUD_ENABLED=1`. Lock Screen / Dynamic
-Island Live Activities render a
-matching `Canvas` dot-matrix badge (`HexDotMatrixBadge`) because WidgetKit
-archives static view snapshots rather than hosting live `CAMetalLayer`s.
+fresh keyboard process starts no display link or idle pre-roll before its first
+frame; the app's docked keyboard preview keeps the live scope. The swipe cue
+turns off the Metal Performance HUD (Settings › Developer › Graphics HUD),
+which would cover it, unless launched with `MTL_HUD_ENABLED=1`. Lock Screen /
+Dynamic Island Live Activities render a matching `Canvas` dot-matrix badge
+(`HexDotMatrixBadge`) because WidgetKit archives static view snapshots.
 Meter polling stays alive through a temporary non-recording state of the
 same capture; it resumes app levels and keyboard snapshots when the recorder
 is ready again. Capture completion, interruption, and Stop end polling.
