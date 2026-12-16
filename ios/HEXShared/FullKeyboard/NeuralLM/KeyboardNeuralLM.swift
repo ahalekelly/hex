@@ -95,7 +95,9 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
                 }
             }
             let available = Int(os_proc_available_memory())
-            guard result == KERN_SUCCESS else { return Memory(footprint: 0, available: available, neural: 0) }
+            guard result == KERN_SUCCESS else {
+                return Memory(footprint: 0, available: available, neural: 0)
+            }
             return Memory(
                 footprint: Int(info.phys_footprint),
                 available: available,
@@ -120,6 +122,8 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
     private let queue = DispatchQueue(label: "anomaly.hex.keyboard-neural-lm", qos: .userInitiated)
     private let lock = NSLock()
     private var state = Status.unloaded
+    /// Yielded, but `queue` hasn't let go of the model yet.
+    private var yielding = false
     private var generation: UInt64 = 0
     private var cached: TypingLMSnapshot?
     /// Told on `queue` when a boundary's snapshot is stored (`setBoundaryObserver`).
@@ -230,7 +234,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
             state = .unavailable(.memoryWarning)
             return had
         }
-        dispatch { [self] in runtime = nil }
+        dispatch { [self] in releaseRuntime() }
         if had {
             let sample = memory()
             note("typing model: released for a memory warning \(sample)")
@@ -241,7 +245,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
         }
     }
 
-    /// The keyboard starts dictating. Where its limit is tight (a 6 GB iPhone's 131 MB) the
+    /// The keyboard starts dictating. Where its limit is tight (`yieldsBelowLimit`) the
     /// model steps aside until `resumeAfterDictation`; with more room both stay loaded.
     func yieldForDictation() {
         let measured = memory()
@@ -252,16 +256,29 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
             cached = nil
             cachedPrefetchMS = nil
             pendingKey = nil
+            yielding = state == .ready
             state = .yielded
             return true
         }
         guard yielded else { return }
-        dispatch { [self] in runtime = nil }
+        dispatch { [self] in
+            releaseRuntime()
+            lock.withLock { yielding = false }
+        }
         note("typing model: set aside for dictation \(measured)")
         reportLifecycle(LifecycleEvent(
             state: "yield_dictation", reason: nil, loadMS: nil,
             availMB: measured.available / TypingLMBudget.megabyte
         ))
+    }
+
+    /// What a dictation may count on beyond what iOS says is left: the memory `yieldForDictation`
+    /// gives back, until it has.
+    var roomForDictation: Int {
+        guard lock.withLock({ state == .ready || yielding }) else { return 0 }
+        let measured = memory()
+        return TypingLMBudget.yieldsForDictation(footprint: measured.footprint, available: measured.available)
+            ? TypingLMBudget.freedForDictation : 0
     }
 
     /// The keyboard's dictation ended: a model set aside for it loads again.
@@ -291,7 +308,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
             lastGaveUp = nil
             state = .unloaded
         }
-        dispatch { [self] in runtime = nil }
+        dispatch { [self] in releaseRuntime() }
     }
 
     /// For tests: returns once everything asked so far has run.
@@ -454,6 +471,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
             }
             guard let wanted else { return }
             runtime = loaded
+            KeyboardMemoryTally.count(.modelLoad)
             let loadSeconds = now().timeIntervalSince(started)
             note(String(
                 format: "typing model: loaded in %.2f s (%@) %@",
@@ -534,6 +552,12 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
         return total > 0 ? neural / total : 0
     }
 
+    private func releaseRuntime() {
+        guard runtime != nil else { return }
+        KeyboardMemoryReports.modelReleasing()
+        runtime = nil
+    }
+
     // MARK: - Predictions (on `queue`)
 
     private func prefetch(_ key: String, ticket: UInt64) {
@@ -577,6 +601,7 @@ nonisolated final class KeyboardNeuralLM: TypingLMScoring, @unchecked Sendable {
 
         /// The model's output for `ids` (at most the window, left-aligned, padded after).
         func rows(for ids: [Int32]) throws -> MLMultiArray {
+            KeyboardMemoryTally.count(.prediction)
             let window = KeyboardNeuralLM.window
             let shape = [1, NSNumber(value: window)]
             let input = try MLMultiArray(shape: shape, dataType: .int32)
