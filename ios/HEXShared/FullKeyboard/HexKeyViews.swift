@@ -305,10 +305,8 @@ final class HexKeyRecordingPanel: UIView {
         var tuning = DotScopeTuning.bar(leadingInset: 0, trailingInset: 0, fade: 24, spacing: 2.7)
         tuning.height = Float(KeyboardMetrics.portrait.stripPillHeight)
         tuning.transition = Float(StripMotion.settle)
-        // Cap drawables at 2 inside the keyboard extension to save ~2.2 MB of IOSurface RAM.
-        scope = DotScopeHostView(tuning: tuning, maximumDrawableCount: 2)
+        scope = DotScopeHostView(tuning: tuning)
         super.init(frame: .zero)
-        scope.drawPlate = false
         scope.look = .strip
         scope.loudnessProvider = loudness
         scope.reduceMotion = StripMotion.reduced

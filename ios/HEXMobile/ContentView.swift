@@ -585,7 +585,6 @@ struct ContentView: View {
             DotScopeView(
                 phase: stageScopePhase,
                 tuning: .bar(leadingInset: leadInset, trailingInset: trailInset, fade: 28.0, spacing: 3.5),
-                drawPlate: false,
                 loudnessProvider: { [weak dictation] in dictation?.loudnessDB ?? -120.0 }
             )
             .clipShape(Capsule())
@@ -829,7 +828,6 @@ struct ContentView: View {
                                 DotScopeView(
                                     phase: handoffScopePhase,
                                     tuning: .bar(leadingInset: leadInset, trailingInset: trailInset, fade: 30.0, spacing: 3.5),
-                                    drawPlate: false,
                                     loudnessProvider: { [weak dictation] in dictation?.loudnessDB ?? -120.0 }
                                 )
                                 .clipShape(Capsule())
