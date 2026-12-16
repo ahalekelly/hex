@@ -55,7 +55,7 @@ What the simulator proves and what only a physical iPhone can.
   load in a process rises 21 MB and takes 1.3 s with 16-bit weights, 129 MB and 2.0 s with
   8-bit ones, because Core ML keeps its compiled copy per process, so the app compiling
   first doesn't spare the keyboard its own. That is why the release is the 16-bit package
-  (69.5 MB), not the 8-bit one at half the size: a keyboard's limit is 131 to 177 MB. The
+  (69.5 MB), not the 8-bit one at half the size: a keyboard's limit is 77 to 177 MB. The
   release installs from its zip in the simulator and answers (`HEX_TYPING_LM_ZIP`). On the
   typing gate's held-out sentences with its weights, the switch takes noisy word errors
   from 83 to 73 of 2,131 words in English (the first 300 sentences), 100 to 93 of 1,350 in

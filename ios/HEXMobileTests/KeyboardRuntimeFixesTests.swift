@@ -44,8 +44,8 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         XCTAssertTrue(TypingLMBudget.allowsLoad(footprint: 40 * mb, available: 0, firstLoad: true, quantization: "int8_pc"))
         // An iPhone 17 Pro's keyboard (177 MB) just opened: 16-bit weights fit a first load
         // with room to spare, 8-bit ones (129 MB measured) only just, and not once the
-        // keyboard has dictated (56 MB) or on a 6 GB iPhone's 131 MB; once Core ML has
-        // compiled them here, they load anywhere the 16-bit ones do.
+        // keyboard has dictated (56 MB) or with a lower limit; once Core ML has compiled
+        // them here, they load anywhere the 16-bit ones do.
         XCTAssertTrue(TypingLMBudget.allowsLoad(footprint: 33 * mb, available: 144 * mb, firstLoad: true, quantization: "fp16"))
         XCTAssertTrue(TypingLMBudget.allowsLoad(footprint: 33 * mb, available: 144 * mb, firstLoad: true, quantization: "int8_pc"))
         XCTAssertFalse(TypingLMBudget.allowsLoad(footprint: 56 * mb, available: 121 * mb, firstLoad: true, quantization: "int8_pc"))
@@ -57,20 +57,25 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         )
         XCTAssertTrue(TypingLMBudget.allowsLoad(footprint: 56 * mb, available: 121 * mb, firstLoad: false, quantization: "int8_pc"))
         XCTAssertTrue(TypingLMBudget.allowsLoad(footprint: 33 * mb, available: 98 * mb, firstLoad: false, quantization: "int8_pc"))
-        // With the speech model loaded and little left, not even a later load.
+        // With little left, not even a later load.
         XCTAssertFalse(TypingLMBudget.allowsLoad(footprint: 140 * mb, available: 37 * mb, firstLoad: false, quantization: "fp16"))
-        // Under the speech model's own floor, never.
-        XCTAssertFalse(TypingLMBudget.allowsLoad(footprint: 30 * mb, available: 90 * mb, firstLoad: false, quantization: "fp16"))
+        // The lowest limit it runs under, 67 MB: a first load fits while the keyboard holds no
+        // more than it does on its own (24 MB). Under that limit, never.
+        XCTAssertEqual(TypingLMBudget.requiredLimit, 67 * mb)
+        XCTAssertTrue(TypingLMBudget.allowsLoad(footprint: 24 * mb, available: 43 * mb, firstLoad: true, quantization: "fp16"))
+        XCTAssertFalse(TypingLMBudget.allowsLoad(footprint: 25 * mb, available: 42 * mb, firstLoad: true, quantization: "fp16"))
+        XCTAssertFalse(TypingLMBudget.allowsLoad(footprint: 17 * mb, available: 49 * mb, firstLoad: false, quantization: "fp16"))
         XCTAssertTrue(TypingLMBudget.allowsStaying(available: 0))
-        XCTAssertTrue(TypingLMBudget.allowsStaying(available: 30 * mb))
-        XCTAssertFalse(TypingLMBudget.allowsStaying(available: 10 * mb))
+        XCTAssertTrue(TypingLMBudget.allowsStaying(available: 16 * mb))
+        XCTAssertFalse(TypingLMBudget.allowsStaying(available: 15 * mb))
         // Only a tight keyboard gives the model up for dictation.
         XCTAssertTrue(TypingLMBudget.yieldsForDictation(footprint: 60 * mb, available: 71 * mb))
         XCTAssertFalse(TypingLMBudget.yieldsForDictation(footprint: 60 * mb, available: 117 * mb))
         XCTAssertFalse(TypingLMBudget.yieldsForDictation(footprint: 60 * mb, available: 0))
-        // 6 GB iPhones report about 5.5 GB; 4 GB ones keep the typing models they have.
-        XCTAssertTrue(TypingLMHardwareGate.isEligible(physicalMemory: 5_900_000_000))
-        XCTAssertFalse(TypingLMHardwareGate.isEligible(physicalMemory: 3_900_000_000))
+        // Which iPhones run it, by the limit the keyboard measured.
+        XCTAssertTrue(TypingLMHardwareGate.isEligible(keyboardLimit: 67 * mb))
+        XCTAssertFalse(TypingLMHardwareGate.isEligible(keyboardLimit: 67 * mb - 1))
+        XCTAssertFalse(TypingLMHardwareGate.isEligible(keyboardLimit: nil), "not measured yet")
     }
 
     func testTypingModelLoadsNothingItShouldNotAndStaysSetAsideAfterAFailure() throws {
@@ -79,7 +84,7 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         final class World: @unchecked Sendable {
             var installed: TypingLMModelStore.Installed?
-            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0)
+            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0, peak: 0, graphics: 0, compressed: 0)
             var now = Date(timeIntervalSince1970: 1_000_000)
             var located = 0
         }
@@ -96,6 +101,7 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         )
         XCTAssertEqual(model.status, .unloaded)
         XCTAssertNil(model.snapshot(leftContext: "how can we fix "))
+        XCTAssertEqual(model.roomForDictation, 0)
 
         // Nothing installed: nothing loads, and the next try looks again.
         model.warmUp()
@@ -128,13 +134,13 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
             tokenizer: folder.appendingPathComponent("tokenizer.hxtk"), quantization: "int8_pc"
         )
         let mb = TypingLMBudget.megabyte
-        world.memory = .init(footprint: 56 * mb, available: 121 * mb, neural: 0)
+        world.memory = .init(footprint: 56 * mb, available: 121 * mb, neural: 0, peak: 0, graphics: 0, compressed: 0)
         model.warmUp()
         XCTAssertEqual(model.status, .unavailable(.shortOfMemory))
 
         // A keyboard that ended while loading this very model left its note: not tried again
         // for a week.
-        world.memory = .init(footprint: 0, available: 0, neural: 0)
+        world.memory = .init(footprint: 0, available: 0, neural: 0, peak: 0, graphics: 0, compressed: 0)
         defaults.set("HexTypingLM.0123.mlmodelc|\(world.now.timeIntervalSince1970 - 60)", forKey: KeyboardNeuralLM.loadingKey)
         model.warmUp()
         XCTAssertEqual(model.status, .unavailable(.loadInterrupted))
@@ -159,6 +165,52 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         model.resumeAfterDictation()
         XCTAssertEqual(model.status, .unavailable(.loadFailed))
     }
+
+    /// A dictation counts the memory the model gives up for it until iOS does. Opt-in:
+    /// `HEX_TYPING_LM_DIR` names the model's folder.
+    func testTypingModelCountsAsRoomForADictationOnlyWhileATightKeyboardHoldsIt() throws {
+        guard let path = ProcessInfo.processInfo.environment["HEX_TYPING_LM_DIR"], !path.isEmpty else {
+            throw XCTSkip("set HEX_TYPING_LM_DIR to a folder with the compiled model and tokenizer.json")
+        }
+        let installed = try XCTUnwrap(TypingLMModelStore.installed(in: URL(fileURLWithPath: path, isDirectory: true), requiresMarker: false))
+        let suite = "KeyboardRuntimeFixesTests-typing-room-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        final class World: @unchecked Sendable {
+            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0, peak: 0, graphics: 0, compressed: 0)
+        }
+        let world = World()
+        let model = KeyboardNeuralLM(locate: { installed }, memory: { world.memory }, shared: defaults, local: defaults, requiresNeuralEngine: false)
+        model.warmUp()
+        model.waitUntilIdle()
+        XCTAssertEqual(model.status, .ready)
+        let mb = TypingLMBudget.megabyte
+        func room(footprint: Int, available: Int) -> Int {
+            world.memory.footprint = footprint * mb
+            world.memory.available = available * mb
+            return model.roomForDictation
+        }
+        XCTAssertEqual(room(footprint: 47, available: 0), 0, "no limit")
+        XCTAssertEqual(room(footprint: 47, available: 113), 0, "160 MB keeps the model")
+        XCTAssertEqual(room(footprint: 47, available: 20), 13 * mb)
+
+        // Given up while a prediction runs: counted until the model is really gone.
+        let answered = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        model.setBoundaryObserver { _ in
+            answered.signal()
+            resume.wait()
+        }
+        model.prefetchBoundary(leftContext: "how can we fix ")
+        answered.wait()
+        model.yieldForDictation()
+        XCTAssertEqual(model.status, .yielded)
+        XCTAssertEqual(model.roomForDictation, 13 * mb)
+        resume.signal()
+        model.waitUntilIdle()
+        XCTAssertEqual(model.roomForDictation, 0)
+    }
+
     /// The real model against the scores its exporter wrote beside it (`reference.json`, from
     /// the unquantized weights): loading, a boundary's odds, a whole clause's, and what it
     /// lets go of. Opt-in: `HEX_TYPING_LM_DIR` names the model's folder.
@@ -188,7 +240,7 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         final class World: @unchecked Sendable {
-            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0)
+            var memory = KeyboardNeuralLM.Memory(footprint: 0, available: 0, neural: 0, peak: 0, graphics: 0, compressed: 0)
             var now = Date()
         }
         let world = World()
@@ -286,16 +338,16 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
 
         // Dictation on a keyboard with room keeps it; a tight one sets it aside until it ends.
         let mb = TypingLMBudget.megabyte
-        world.memory = .init(footprint: 60 * mb, available: 117 * mb, neural: 0)
+        world.memory = .init(footprint: 60 * mb, available: 117 * mb, neural: 0, peak: 0, graphics: 0, compressed: 0)
         model.yieldForDictation()
         XCTAssertEqual(model.status, .ready)
-        world.memory = .init(footprint: 60 * mb, available: 71 * mb, neural: 0)
+        world.memory = .init(footprint: 60 * mb, available: 71 * mb, neural: 0, peak: 0, graphics: 0, compressed: 0)
         model.yieldForDictation()
         XCTAssertEqual(model.status, .yielded)
         XCTAssertNil(model.snapshot(leftContext: fix.left + " "))
         model.warmUp()
         XCTAssertEqual(model.status, .yielded, "only the dictation's end brings it back")
-        world.memory = .init(footprint: 0, available: 0, neural: 0)
+        world.memory = .init(footprint: 0, available: 0, neural: 0, peak: 0, graphics: 0, compressed: 0)
         model.resumeAfterDictation()
         XCTAssertEqual(model.status, .ready)
         // Turned off: everything goes.

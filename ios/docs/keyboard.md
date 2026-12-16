@@ -99,7 +99,7 @@ is typed, read or logged beyond what Hex already skipped. When iOS prompts
 Allow Paste (read ≥ 0.3 s) or refuses a paste read, the strip shows a
 tappable two-line notice (`Paste without asking` / `Paste from Other Apps ›
 Allow` with a **Settings** chip that routes through
-`hex-dictation://keyboard/paste-settings` straight into `Settings › Apps ›
+`akelly-hex://keyboard/paste-settings` straight into `Settings › Apps ›
 Hex`), and Hex records `keyboard.clipboard.allowPastePrompted` in the App
 Group so Home, Settings › Keyboard, and Setup surface the same one-tap Open
 Settings banner once iOS has created that row. A later fast cross-app paste
@@ -515,16 +515,17 @@ their place at once). Once one is in use those offsets stop moving the decoder's
 
 ## Smart context autocorrect (Settings › Labs › Smart context autocorrect)
 
-Off until turned on (`experiments.smartContextAutocorrect`, `--experiment-smart-context`), on
-an iPhone with 6 GB of memory or more (`TypingLMHardwareGate`; below that the switch is
-greyed and its line says why). With it on, a multilingual neural typing model (38 million
+On until turned off (`experiments.smartContextAutocorrect`, `--experiment-smart-context`), on
+an iPhone whose keyboard gets 67 MB of memory or more, as the keyboard measures it when it
+opens with Full Access (`TypingLMHardwareGate`; with less, or before it has measured, the
+switch is greyed and its line says why). With it on, a multilingual neural typing model (38 million
 parameters, a 32-token window) reads the line before the word being typed, where the typing
 models (`.hextm`) read one word back. With it off, nothing downloaded, the model not loaded
 or no answer ready yet, the keyboard types exactly as before: everything below starts from
 `AutocorrectEngine.typingLM` (nil without the switch) and a snapshot or an answer that may
 not be there.
 
-- **The download (the app only, `TypingLMDownload`):** turning the switch on downloads one
+- **The download (the app only, `TypingLMDownload`):** while the switch is on Hex downloads one
   release asset from Hex's GitHub Releases, pinned by size and SHA-256
   (`TypingLMModelStore.release`), by itself on Wi-Fi with room on the iPhone, and anywhere
   else from the row's Download button. `TypingLMInstaller` checks the size and digest before
@@ -542,15 +543,17 @@ not be there.
   the keyboard), on its own serial queue (`anomaly.hex.keyboard-neural-lm`), after the keys
   are up, with Full Access, and never while the speech model loads
   (`KeyboardViewController.syncTypingLM`). Memory decides the rest (`TypingLMBudget`): a
-  load needs 48 MB of room. That covers the first load in a process too, when Core ML
-  compiles the model again whatever the app did: with the 16-bit weights Hex ships it
-  rises 21 MB, which any iPhone that runs it has. The same weights packed in 8 bits are
+  load needs 43 MB of room, 27 MB for the loaded model and 16 MB that must stay. That covers
+  the first load in a process too, when Core ML compiles the model again whatever the app
+  did: with the 16-bit weights Hex ships it rises 21 MB. The same weights packed in 8 bits are
   half the download but rise 129 MB that first time, 140 MB of room with the margin, which
   only a keyboard with a 177 MB limit has before it has dictated; that is why the release
   isn't packed that way, and the budget still reads the packing from `metadata.json`
-  rather than assume it. Once loaded 24 MB must stay. A memory warning lets the
+  rather than assume it. The 67 MB limit is those 43 MB and the 24 MB the keyboard holds
+  without the model. A memory warning lets the
   model go at once and nothing loads for 300 s; where the keyboard's limit is under 160 MB
-  it steps aside while the keyboard dictates and loads again after. A load that failed or
+  it steps aside while the keyboard dictates and loads again after, and whether a dictation
+  can start in the keyboard counts the 13 MB that frees. A load that failed or
   wasn't planned for the Neural Engine is not tried again in that keyboard, and one the
   keyboard did not live through (a note in the App Group) not for a week, or until the
   switch is turned off and on.

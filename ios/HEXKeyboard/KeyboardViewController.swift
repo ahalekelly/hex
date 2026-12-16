@@ -7,7 +7,12 @@ final class KeyboardViewController: UIInputViewController {
     private let bridge = KeyboardBridge()
     let viewModel = KeyboardViewModel()
     private let localDictation = KeyboardLocalDictation()
+    private let connectivity = KeyboardConnectivity()
     private var pollTimer: Timer?
+    private var memoryReportTimer: Timer?
+    private var appearedAt: TimeInterval = 0
+    /// As of the last memory sample, to notice a load that came and went between two.
+    private static var typingModelWasReady = false
     private var coldStartJobID = UUID().uuidString
     private var lastURLRefreshBucket: Int = 0
     private var lastFullAccessReport: KeyboardFullAccessReport?
@@ -139,6 +144,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        CloudDictation.turnOffOnDeviceSpeech()
+        connectivity.onChange = { [weak self] online in self?.connectivityChanged(online) }
         reportFullAccess(force: true)
         // Before any typing log starts: the keyboard may update before Hex is opened.
         TypingLogSettings().turnOffOnce()
@@ -151,6 +158,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        appearedAt = CACurrentMediaTime()
         reportFullAccess(force: true)
         isRetired = false
         autoStartPending = true
@@ -161,6 +169,13 @@ final class KeyboardViewController: UIInputViewController {
         mountSurface()
         fullKeyboard?.prepareForField()
         isShown = true
+        if let kept = KeyboardKeptRecording.pending {
+            if resendsByItself(kept) {
+                localDictation.retryKeptRecording()
+            } else {
+                viewModel.showDictationBlock(.retry(message: kept.message))
+            }
+        }
         Self.onScreen.appeared(keyboardID, in: currentDocument)
         updateBackdrop()
         beginTypingLogSession(trigger: "appear")
@@ -181,6 +196,30 @@ final class KeyboardViewController: UIInputViewController {
         // dictation, by these.
         bridge.recordKeyboardShown(at: Date().timeIntervalSince1970)
         scheduleLaunchWork()
+        let memoryReports = KeyboardMemoryReports()
+        memoryReports.recordProcess(during: memoryActivity())
+        memoryReports.sendIfDue()
+        memoryReportTimer?.invalidate()
+        memoryReportTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                KeyboardMemoryReports().recordProcess(during: self.memoryActivity())
+            }
+        }
+    }
+
+    private func memoryActivity() -> Set<KeyboardMemoryReports.Activity> {
+        let now = CACurrentMediaTime()
+        let neural = KeyboardNeuralLM.shared.status
+        defer { Self.typingModelWasReady = neural == .ready }
+        var activity: Set<KeyboardMemoryReports.Activity> = []
+        if now - appearedAt < 5 { activity.insert(.opening) }
+        if let touched = fullKeyboard?.engine.lastKeyTouchAt, now - touched < 2 { activity.insert(.typing) }
+        if localDictation.isActive { activity.insert(.dictating) }
+        if barEmojiPanel != nil || fullKeyboard?.isShowingEmoji == true { activity.insert(.emoji) }
+        if fullKeyboard?.isShowingClipboard == true { activity.insert(.clipboard) }
+        if neural == .loading || (neural == .ready && !Self.typingModelWasReady) { activity.insert(.loadingModel) }
+        return activity
     }
 
     /// The work a keyboard needs only once its keys are up waits for its first frame
@@ -271,7 +310,7 @@ final class KeyboardViewController: UIInputViewController {
         Self.onScreen.disappeared(keyboardID)
         launchWork.forEach { $0.cancel() }
         launchWork = []
-        viewModel.dismissDictationBlock()
+        viewModel.hideDictationBlock()
         fullKeyboard?.engine.commitHangulComposition()
         fullKeyboard?.tearDownKeyHaptics()
         barCoreHaptics?.tearDown()
@@ -283,6 +322,9 @@ final class KeyboardViewController: UIInputViewController {
         endTypingLogSession(reason: "disappear", settleDictation: editContext)
         pollTimer?.invalidate()
         pollTimer = nil
+        memoryReportTimer?.invalidate()
+        memoryReportTimer = nil
+        KeyboardMemoryReports().recordProcess(during: memoryActivity())
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -296,6 +338,7 @@ final class KeyboardViewController: UIInputViewController {
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         memoryWarned = true
+        KeyboardMemoryReports().recordProcess(during: memoryActivity())
         // First: it is the cheapest of the keyboard's models to load again.
         KeyboardNeuralLM.shared.handleMemoryWarning()
         fullKeyboard?.handleMemoryWarning()
@@ -726,6 +769,8 @@ final class KeyboardViewController: UIInputViewController {
         viewModel.onDictateTap = { [weak self] in self?.startWarmDictation() }
         viewModel.onHexKeyPress = { [weak self] at in self?.hexKeyPressed(at: at) }
         viewModel.onHexKeyAbandon = { [weak self] in self?.localDictation.discard() }
+        viewModel.onRetryDictation = { [weak self] in self?.localDictation.retryKeptRecording() }
+        localDictation.onKeptRecording = { [weak self] message in self?.viewModel.showDictationBlock(.retry(message: message)) }
         viewModel.onKeyFeedback = { [weak self] in
             UIDevice.current.playInputClick()
             guard let self, self.allowsKeyHaptics else { return }
@@ -1349,6 +1394,9 @@ final class KeyboardViewController: UIInputViewController {
         localDictationAvailable = available
         viewModel.onLocalDictateTap = available ? { [weak self] in
             guard let self else { return }
+            if let problem = CloudTranscription.keyProblem() {
+                return self.viewModel.showDictationBlock(.needsKey(problem))
+            }
             // Where the keyboard's memory is tight, the typing model makes room for dictation.
             KeyboardNeuralLM.shared.yieldForDictation()
             self.localDictation.start(
@@ -1418,14 +1466,32 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// Records the Hex key's touch-down timestamp and silently pre-warms the HTML capture page
-    /// without opening the audio session or `getUserMedia` until a tap or hold commits, so
-    /// sliding onto the Hex menu never pauses music or flashes the microphone indicator.
+    /// Offline, the recording bar says so. Back online, a recording kept after an offline
+    /// failure goes again by itself.
+    private func connectivityChanged(_ online: Bool) {
+        viewModel.isOffline = !online
+        guard isShown, let kept = KeyboardKeptRecording.pending, resendsByItself(kept), !localDictation.isActive else { return }
+        if case .retry = viewModel.dictationBlock { viewModel.hideDictationBlock() }
+        localDictation.retryKeptRecording()
+    }
+
+    /// An offline failure goes again unasked once online, but only into the field it was
+    /// recorded in; anywhere else it waits for Retry, so it can't land in another app.
+    private func resendsByItself(_ kept: KeyboardKeptRecording) -> Bool {
+        kept.offline && connectivity.isOnline == true && kept.document != nil && kept.document == currentDocument
+    }
+
+    /// Records the Hex key's (or Dictate's) touch-down timestamp and starts in-keyboard capture
+    /// at once, so `getUserMedia` runs while the touch becomes a tap or a hold. Sliding onto
+    /// the style menu, or a cancelled touch, discards it after the microphone indicator has
+    /// shown and other audio has paused for a moment.
     private func hexKeyPressed(at time: TimeInterval) {
         hexKeyPressedAt = time
         guard viewModel.route == .inKeyboard,
-              viewModel.stagePhase == .idle || viewModel.stagePhase == .failed else { return }
-        prepareLocalDictationIfNeeded()
+              viewModel.stagePhase == .idle || viewModel.stagePhase == .failed,
+              CloudTranscription.keyProblem() == nil else { return }
+        KeyboardNeuralLM.shared.yieldForDictation()
+        localDictation.arm(in: view, microphone: bridge.microphone, pressedAt: time)
     }
 
     /// The touch-down that led to this start, if it was the Hex key's in the last 2 s.
