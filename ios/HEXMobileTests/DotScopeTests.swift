@@ -191,6 +191,35 @@ final class DotScopeTests: XCTestCase {
         XCTAssertEqual(sim.pose.trailingInset, 77.0, accuracy: 0.35)
     }
 
+    func testImageDrawsEachDotAtItsGridCellAndFadesOutAtTheEnds() throws {
+        for (look, size) in [(DotScopeLook.strip, (width: 963, height: 84)), (.ios, (width: 1119, height: 132))] {
+            let tuning = DotScopeTuning.bar(fade: 24, spacing: 2.7).fitted(pixelWidth: size.width, pixelHeight: size.height, scale: 3)
+            let sim = DotScopeSimulation(tuning: tuning)
+            sim.restart(reduceMotion: false, shown: true)
+            for _ in 0..<60 {
+                sim.advance(dt: 1.0 / 60.0, stage: .recording, visible: true, loudness: -30.0, reduceMotion: false)
+            }
+            let image = sim.image(scale: 3, look: look, isDark: true)
+            XCTAssertEqual(image.width, size.width)
+            XCTAssertEqual(image.height, size.height)
+            let pixels = try XCTUnwrap(image.dataProvider?.data) as Data
+            func alpha(x: Int, y: Int) -> UInt8 { pixels[(y * size.width + x) * 4 + 3] }
+
+            let middle = (sim.columns / 4..<sim.columns * 3 / 4).flatMap { column in
+                (0..<sim.rows).map { $0 * sim.columns + column }
+            }
+            let brightest = try XCTUnwrap(middle.max { sim.dots[$0].x < sim.dots[$1].x })
+            func pixel(_ index: Int, of count: Int, across length: Int) -> Int {
+                Int(Float(length) / 2 + (Float(index) - Float(count - 1) / 2) * tuning.spacing * 3)
+            }
+            let x = pixel(brightest % sim.columns, of: sim.columns, across: size.width)
+            let y = pixel(brightest / sim.columns, of: sim.rows, across: size.height)
+            XCTAssertGreaterThan(alpha(x: x, y: y), 150)
+            XCTAssertLessThan(alpha(x: 0, y: 0), 3)
+            XCTAssertLessThan(alpha(x: size.width - 1, y: size.height - 1), 3)
+        }
+    }
+
     func testHostViewLoudnessUpdatesNeverResetSimulationClock() {
         var liveDB: Float = -34.0
         let host = DotScopeHostView(tuning: .bar(leadingInset: 45, trailingInset: 77))

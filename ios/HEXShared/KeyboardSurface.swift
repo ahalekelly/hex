@@ -425,10 +425,9 @@ enum KeyboardSetupCopy {
     static let fullAccessNeeded = String(localized: "Allow Full Access to dictate")
 }
 
-/// Metal-free stand-in for the resting Dot Scope bar. Mounting it instead of
-/// `DotScopeView` keeps the keyboard extension's launch path off the GPU: no
-/// device, command queue, render pipelines, `CAMetalLayer`, display link, or
-/// idle simulation steps before the first frame.
+/// Static stand-in for the resting Dot Scope bar. Mounting it instead of
+/// `DotScopeView` keeps the display link and the idle simulation steps off the
+/// keyboard extension's launch path.
 private struct KeyboardRestingDotBar: View {
     let isDark: Bool
     let leadingInset: CGFloat
@@ -500,7 +499,7 @@ struct KeyboardSurfaceView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: KeyboardViewModel
-    /// The keyboard extension sets this so its process never builds the Metal
+    /// The keyboard extension sets this so its process never builds the
     /// scope before a stage needs it. The app's docked keyboard preview keeps
     /// the live scope mounted at rest.
     var defersDotScopeUntilActive = false
@@ -1206,7 +1205,6 @@ struct KeyboardSurfaceView: View {
                 DotScopeView(
                     phase: model.dotScopePhase,
                     tuning: .bar(leadingInset: leadInset, trailingInset: trailInset, fade: 28.0, spacing: 3.5),
-                    drawPlate: false,
                     loudnessProvider: { [weak model] in model?.liveLoudnessDB ?? -62.0 }
                 )
                 .clipShape(Capsule())
