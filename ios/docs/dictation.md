@@ -37,8 +37,8 @@ real PCM audio buffer arrives, the keyboard shows a calm starting state
 (dim resting dots and a spinner in Done's spot, with ✕ active to cancel) and
 switches to active recording only once audio is flowing. iOS ends a keyboard that passes
 its memory limit (about 60–90 MB depending on the model), so while less is left
-than starting needs (`os_proc_available_memory`: 32 MB for the first
-dictation, 24 MB once the capture web view is loaded) Dictate and the Hex key
+than starting needs (`os_proc_available_memory`: 24 MB for the first
+dictation, 16 MB once the capture web view is loaded) Dictate and the Hex key
 say "Not enough memory to dictate here" in one line with **Open Hex** and ✕
 instead, and nothing opens unless Open Hex is tapped (`KeyboardDictationBlock`);
 Dictate works again by itself once there is room. Audio never leaves the iPhone. From iOS 26 Hex
