@@ -153,8 +153,6 @@ final class KeyboardViewController: UIInputViewController {
         KeyboardLocalDictation.allowHapticsWhileRecording()
         _ = Self.hostLeaveObserver
         configureView()
-        lastSettingsSyncAt = 0
-        syncFromBridge(animated: false)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -167,6 +165,8 @@ final class KeyboardViewController: UIInputViewController {
         lastSettingsSyncAt = 0
         // The keyboard may come back for another field: settle on where the dictation was last seen.
         dictationEdits.finish(nil)
+        // Not in viewDidLoad: iOS loads keyboards it never shows (a field that closes at once),
+        // and leaks most of those whose view already holds something (iOS 27, any custom keyboard).
         mountSurface()
         fullKeyboard?.prepareForField()
         isShown = true
@@ -887,8 +887,6 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         viewModel.onDismissTranslationNote = { [weak self] in self?.showTranslationNote(nil) }
-
-        mountSurface()
     }
 
     /// The full keyboard, or the dictation bar once it was chosen, on an iPhone and an iPad alike.
