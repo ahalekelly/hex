@@ -1196,6 +1196,8 @@ final class DotScopeHostView: UIView {
     private let simulation: DotScopeSimulation
     private var requestedTuning: DotScopeTuning
     private var hasFittedInitialLayout = false
+    private let glowLayer = CALayer()
+    private let dotsLayer = CALayer()
     private let proxy = DisplayLinkProxy()
     private var displayLink: CADisplayLink?
     private var lastTargetTimestamp: CFTimeInterval?
@@ -1246,18 +1248,21 @@ final class DotScopeHostView: UIView {
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false
+        layer.addSublayer(glowLayer)
+        layer.addSublayer(dotsLayer)
 
         proxy.tickHandler = { [weak self] link in
             self?.stepAndRender(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp)
         }
     }
 
-    /// Releases the display link and the bitmap.
+    /// Releases the display link and the bitmaps.
     func tearDown() {
         displayLink?.invalidate()
         displayLink = nil
         visibilityObservations.removeAll()
-        layer.contents = nil
+        glowLayer.contents = nil
+        dotsLayer.contents = nil
     }
 
     @available(*, unavailable)
@@ -1520,7 +1525,18 @@ final class DotScopeHostView: UIView {
         guard bounds.width > 8, bounds.height > 8 else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.contents = simulation.image(scale: max(1.0, traitCollection.displayScale), look: look, isDark: isDark)
+        let scale = max(1.0, traitCollection.displayScale)
+        let (dots, glow) = simulation.images(scale: scale, look: look, isDark: isDark)
+        let size = CGSize(width: CGFloat(dots.width) / scale, height: CGFloat(dots.height) / scale)
+        // On whole pixels, so each dot's pixels land on the screen's.
+        let origin = CGPoint(
+            x: ((bounds.width - size.width) / 2 * scale).rounded() / scale,
+            y: ((bounds.height - size.height) / 2 * scale).rounded() / scale
+        )
+        for (sublayer, image) in [(glowLayer, glow), (dotsLayer, dots)] {
+            sublayer.frame = CGRect(origin: origin, size: size)
+            sublayer.contents = image
+        }
         CATransaction.commit()
     }
 }
