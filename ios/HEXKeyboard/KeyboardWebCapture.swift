@@ -44,6 +44,8 @@ struct CaptureTimeline {
     /// Wall clock, so a web view or page made before the touch reads negative.
     private var marks: [Step: TimeInterval] = [:]
     private var input: Input?
+    /// `SessionPreactivation`.
+    var ownSession = "-"
     private var bufferSeconds: TimeInterval = 0
     private var buffers = 0
     private var soundBuffer: Int?
@@ -90,7 +92,7 @@ struct CaptureTimeline {
         let firstAudio = marks[.sound].map { ms($0 - bufferSeconds) } ?? "-"
         let page = marks[.page].map { $0 < pressedAt } == true ? "warm" : "cold"
         let steps = Step.allCases.map { "\($0.rawValue) \(marks[$0].map(ms) ?? "-")" }.joined(separator: ", ")
-        return "first audio \(firstAudio) ms after touch-down, \(page) page, \(input?.rawValue ?? "-") input, sound in buffer \(soundBuffer.map(String.init) ?? "-") (\(steps))"
+        return "first audio \(firstAudio) ms after touch-down, \(page) page, \(input?.rawValue ?? "-") input, sound in buffer \(soundBuffer.map(String.init) ?? "-"), own session \(ownSession) (\(steps))"
     }
 }
 

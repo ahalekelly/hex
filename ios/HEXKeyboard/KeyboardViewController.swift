@@ -226,6 +226,10 @@ final class KeyboardViewController: UIInputViewController {
             guard let self, self.isShown else { return }
             self.warmFullKeyboardLexiconIfNeeded()
         }
+        let preactivation = DispatchWorkItem { [weak self] in
+            guard let self, self.isShown, self.viewModel.route == .inKeyboard else { return }
+            self.localDictation.beginSessionPreactivation(microphone: self.bridge.microphone)
+        }
         let optional = DispatchWorkItem { [weak self] in
             guard let self, self.isShown,
                   KeyboardLaunchWork.allowsOptionalWork(
@@ -253,8 +257,9 @@ final class KeyboardViewController: UIInputViewController {
                 }
             }
         }
-        launchWork = [lexicon, optional, autoStart]
+        launchWork = [lexicon, preactivation, optional, autoStart]
         DispatchQueue.main.asyncAfter(deadline: .now() + KeyboardLaunchWork.afterFirstFrame, execute: lexicon)
+        DispatchQueue.main.asyncAfter(deadline: .now() + KeyboardLaunchWork.optionalWorkDelay, execute: preactivation)
         DispatchQueue.main.asyncAfter(deadline: .now() + KeyboardLaunchWork.optionalWorkDelay, execute: optional)
         DispatchQueue.main.asyncAfter(deadline: .now() + KeyboardLaunchWork.autoStartDelay, execute: autoStart)
     }

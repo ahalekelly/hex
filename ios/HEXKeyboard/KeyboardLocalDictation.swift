@@ -256,6 +256,23 @@ final class KeyboardLocalDictation {
 
     func endWarmDucking() { Self.warmDucking.end(owner: ownerID) }
 
+    func beginSessionPreactivation(microphone: MicrophoneChoice) {
+        guard Self.microphoneAllowed else { return }
+        SessionPreactivation.shared.begin(
+            owner: ownerID, microphone: microphone,
+            isBusy: !Self.activeAudioHolders.isEmpty || Self.warmDucking.isActive
+        )
+    }
+
+    /// WebKit's capture interrupts Hex's own session: takes it again once WebKit has let go and
+    /// `InterruptedAudio` is done with it.
+    private func renewSessionPreactivation() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [ownerID] in
+            guard Self.activeAudioHolders.isEmpty, !Self.warmDucking.isActive else { return }
+            SessionPreactivation.shared.activate(owner: ownerID, microphone: KeyboardBridge().microphone)
+        }
+    }
+
 
     /// Keyboard dictation sets this process's audio session to record (WebKit captures for
     /// it), and iOS mutes a recording session's haptics by default: key haptics stay on. Runs
@@ -426,6 +443,7 @@ final class KeyboardLocalDictation {
 
     private static func ownerDidDeinit(_ id: Int) {
         warmDucking.end(owner: id)
+        SessionPreactivation.shared.end(owner: id)
         activeAudioHolders.remove(id)
         if let dedicated = dedicatedCaptures.removeValue(forKey: id) {
             dedicated.stop(discardPendingBuffer: true)
@@ -629,17 +647,21 @@ final class KeyboardLocalDictation {
         let requestedTime = requestedAt.timeIntervalSince1970
         let voiceIsolationEnabled = VoiceIsolationSettings().isEnabled
         let label = armed ? ", touch-down" : ""
+        let pressedAt = min(pressedAt ?? requestedTime, requestedTime)
+        let preactivationIsOn = SessionPreactivation.shared.isOn
         // `setSession` would end it only after the session is set up, deactivating it again.
         Self.warmDucking.end()
         // Before the preparation below, which it overlaps: its answer waits for the main thread.
         Self.audioSessionQueue.async { [weak self] in
             log.write("start(web\(label)): mic=\(Self.describe(AVAudioApplication.shared.recordPermission)) app=\(appAllowed ? "granted" : "no") speech=\(Self.describe(SFSpeechRecognizer.authorizationStatus())) \(KeyboardProbeLog.memory())")
             let otherAudio = AVAudioSession.sharedInstance().isOtherAudioPlaying
-            let input = Self.microphone(for: microphone, voiceIsolation: voiceIsolationEnabled)
+            let ownSession = SessionPreactivation.held.state(isOn: preactivationIsOn, pressedAt: pressedAt)
+            let input = SessionPreactivation.held.microphone(for: microphone)
+                ?? Self.microphone(for: microphone, voiceIsolation: voiceIsolationEnabled)
             let readyAt = Date().timeIntervalSince1970
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, self.advanceFromAudioSession(jobID: jobID, readyAt: readyAt),
+                    guard let self, self.advanceFromAudioSession(jobID: jobID, readyAt: readyAt, ownSession: ownSession),
                           let capture = self.capture else { return }
                     self.otherAudioAtStart = self.otherAudioAtStart || otherAudio
                     capture.start(
@@ -656,7 +678,7 @@ final class KeyboardLocalDictation {
             corrections: corrections()
         )
         let job = Job(id: jobID, document: currentDocument(), preferences: preferences)
-        var timeline = CaptureTimeline(pressedAt: min(pressedAt ?? requestedTime, requestedTime))
+        var timeline = CaptureTimeline(pressedAt: pressedAt)
         timeline.mark(.start, at: requestedTime)
         if !armed { timeline.mark(.kept, at: requestedTime) }
         let state = CapturingState(
@@ -676,11 +698,12 @@ final class KeyboardLocalDictation {
         return jobID
     }
 
-    private func advanceFromAudioSession(jobID: String, readyAt: TimeInterval) -> Bool {
+    private func advanceFromAudioSession(jobID: String, readyAt: TimeInterval, ownSession: String) -> Bool {
         var advanced = false
         _ = mutateCapturing(jobID: jobID) { state in
             guard case .awaitingAudioSession = state.resources else { return }
             state.timeline.mark(.session, at: readyAt)
+            state.timeline.ownSession = ownSession
             state.resources = .awaitingPage
             advanced = true
         }
@@ -690,6 +713,7 @@ final class KeyboardLocalDictation {
     /// Asks the video or music the capture interrupted to resume (`InterruptedAudio`), once
     /// WebKit has let its session go and unless another capture has started.
     private func releaseAudioSession() {
+        renewSessionPreactivation()
         Self.pendingOtherAudioResume = Self.pendingOtherAudioResume || otherAudioAtStart
         otherAudioAtStart = false
         guard Self.pendingOtherAudioResume else { return }
@@ -1016,6 +1040,7 @@ final class KeyboardLocalDictation {
         }
         releaseAudioSession()
         parkCapture()
+        SessionPreactivation.shared.end(owner: ownerID)
     }
 
     /// Self-heal, on every poll while the keyboard shows: a capture that went quiet finishes
