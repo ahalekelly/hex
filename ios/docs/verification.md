@@ -290,15 +290,16 @@ What the simulator proves and what only a physical iPhone can.
   invariants, ITN + 24-hour/split-range clock formatting, post-tagger compound/email/developer
   token passes, safe zip unpacking + resumable `.pin` installation, `CleanupReconstruction`
   (670 cases), and `DictationPipeline` / `DictationController` gating.
-- **In-keyboard dictation memory:** Measured only in the simulator (Release,
+- **In-keyboard dictation memory:** Measured in the simulator (Release,
   iPhone 13, iOS 27.2, which enforces no limit and leaves out GPU memory; three
   runs each, the same before and after the full keyboard became the default):
   the full keyboard rests at 18.4–18.6 MB with Full Access and 18.0–18.3 MB
   without, and its first dictation reaches 30.8–31.8 MB within 3 s of the tap
   (peak 32.1–33.0 MB, so about 13 MB); the dictation bar rests at 20.7–20.8 MB
   and its first dictation reaches 27.3–27.9 MB (about 7 MB). Later dictations
-  add 1–5 MB. The 32 and 24 MB thresholds rest on that plus a margin, not on
-  an iPhone's memory; `keyboard-capture-probe.log` records each
+  add 1–5 MB. On an iPhone 16 Pro a later dictation peaks about 4 MB above the
+  resting keyboard and uses no GPU memory. The 24 and 16 MB thresholds are about
+  twice those figures; `keyboard-capture-probe.log` records each
   step's footprint, peak and headroom, and keeps only its newest 256 KB once it
   passes 512 KB.
 - **Without Full Access:** Verified in the simulator with the keyboard in a
