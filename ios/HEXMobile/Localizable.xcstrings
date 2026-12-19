@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Always the iPhone's own microphone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始终使用 iPhone 自带的麦克风"
+          }
+        }
+      }
+    },
     "Hold space to dictate" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1935,16 +1945,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择时长后，打开 Hex 时麦克风便会保持就绪，让键盘听写即刻开始，音乐继续播放。启用期间，iOS 会显示橙色麦克风指示灯。"
-          }
-        }
-      }
-    },
-    "Keeps music playing and starts faster" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音乐不会暂停，启动也更快"
           }
         }
       }
