@@ -2,55 +2,89 @@ import Foundation
 import UIKit
 import WebKit
 
-/// What the page timed while starting (wall clock): the device list, the first
-/// getUserMedia, the stream kept (after a second one for the chosen microphone) and the
-/// audio context running.
-struct CaptureSteps {
-    var listedAt: TimeInterval?
-    var openedAt: TimeInterval?
-    var microphoneAt: TimeInterval?
-    var audioAt: TimeInterval?
-}
-
 /// One in-keyboard start, from the Hex key's touch-down (or the start call without one) to
-/// the first audio, as one probe log line. Times are wall clock, so a web view or page made
-/// before the touch reads negative.
+/// the first audio, as one log line.
 @MainActor
 struct CaptureTimeline {
-    let pressedAt: TimeInterval
-    let requestedAt: TimeInterval
-    private var stages: [(String, TimeInterval?)] = []
-    private var bufferSeconds: TimeInterval = 4096.0 / 48_000
+    /// In the line's order. The page times the ones from `asked` to `audio` and names them so.
+    enum Step: String, CaseIterable {
+        case webView = "web view"
+        case page
+        case start
+        case prepared
+        case session
+        case script
+        case asked
+        case unblocked
+        case devices
+        case getUserMedia
+        case microphone
+        case audio
+        case started
+        case fileOpen = "file open"
+        case captured
+        case firstBuffer = "first buffer"
+        /// When the page got the first buffer that isn't digital silence: a running audio context
+        /// delivers silent ones until the microphone does.
+        case sound
+        /// The touch became a tap (on lift) or a hold (0.35 s), when the keyboard shows it.
+        case kept
+    }
 
-    init(pressedAt: TimeInterval, requestedAt: TimeInterval) {
+    /// Buffers without sound before the line is written anyway, about a second of them.
+    private static let silentBuffers = 16
+
+    private let pressedAt: TimeInterval
+    /// Wall clock, so a web view or page made before the touch reads negative.
+    private var marks: [Step: TimeInterval] = [:]
+    private var rememberedInput = false
+    private var bufferSeconds: TimeInterval = 0
+    private var buffers = 0
+    private var soundBuffer: Int?
+    private var isWritten = false
+
+    init(pressedAt: TimeInterval) {
         self.pressedAt = pressedAt
-        self.requestedAt = requestedAt
     }
 
-    mutating func noteStarted(capture: KeyboardWebCapture, steps: CaptureSteps, sampleRate: Double, bufferFrames: Double = 1024) {
-        bufferSeconds = bufferFrames / max(8_000, sampleRate)
-        stages = [
-            ("start", requestedAt),
-            ("web view", capture.createdAt),
-            ("page", capture.loadedAt),
-            ("script", capture.scriptAt),
-            ("devices", steps.listedAt),
-            ("getUserMedia", steps.openedAt),
-            ("microphone", steps.microphoneAt),
-            ("audio", steps.audioAt),
-            ("started", Date().timeIntervalSince1970),
-        ]
+    mutating func mark(_ step: Step, at time: TimeInterval = Date().timeIntervalSince1970) {
+        marks[step] = time
     }
 
-    /// The line for the first buffer, which holds the 4,096 samples before it.
-    func firstBuffer(at time: TimeInterval) -> String {
-        func ms(_ t: TimeInterval?) -> String {
-            guard let t else { return "-" }
-            let value = Int(((t - pressedAt) * 1000).rounded())
-            return value >= 0 ? "+\(value)" : "\(value)"
+    mutating func noteStarted(capture: KeyboardWebCapture, start: KeyboardWebCapture.PageStart) {
+        mark(.started)
+        marks[.webView] = capture.createdAt
+        marks[.page] = capture.loadedAt
+        marks[.script] = capture.scriptAt
+        marks.merge(start.steps) { $1 }
+        rememberedInput = start.rememberedInput
+        bufferSeconds = start.bufferFrames / start.sampleRate
+    }
+
+    /// Counts a buffer, and returns the line once: when the dictation is kept and has sound.
+    mutating func noteBuffer(peak: Float, capturedAt: TimeInterval, receivedAt: TimeInterval) -> String? {
+        buffers += 1
+        if buffers == 1 {
+            marks[.captured] = capturedAt
+            marks[.firstBuffer] = receivedAt
         }
-        let steps = (stages + [("first buffer", time)]).map { "\($0.0) \(ms($0.1))" }.joined(separator: ", ")
-        return "first audio \(ms(time - bufferSeconds)) ms after touch-down (\(steps))"
+        if soundBuffer == nil, peak > 0 {
+            soundBuffer = buffers
+            marks[.sound] = capturedAt
+        }
+        guard !isWritten, marks[.kept] != nil, soundBuffer != nil || buffers >= Self.silentBuffers else { return nil }
+        isWritten = true
+        return line
+    }
+
+    private var line: String {
+        func ms(_ time: TimeInterval) -> String {
+            String(format: "%+d", Int(((time - pressedAt) * 1000).rounded()))
+        }
+        let firstAudio = marks[.sound].map { ms($0 - bufferSeconds) } ?? "-"
+        let page = marks[.page].map { $0 < pressedAt } == true ? "warm" : "cold"
+        let steps = Step.allCases.map { "\($0.rawValue) \(marks[$0].map(ms) ?? "-")" }.joined(separator: ", ")
+        return "first audio \(firstAudio) ms after touch-down, \(page) page, \(rememberedInput ? "remembered" : "listed") input, sound in buffer \(soundBuffer.map(String.init) ?? "-") (\(steps))"
     }
 }
 
@@ -77,8 +111,9 @@ struct WarmStartTimeline {
 @MainActor
 final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     enum Event {
-        case started(sampleRate: Double, bufferFrames: Double, device: String, steps: CaptureSteps)
-        case samples(Data, peak: Float)
+        case started(PageStart)
+        /// `at` is when the page got the buffer (wall clock).
+        case samples(Data, peak: Float, at: TimeInterval)
         /// The page's audio context or microphone track changed (`KeyboardCapturePageState`).
         case state(KeyboardCapturePageState)
         /// What the page found WebKit able to do, as it loads: Lockdown Mode leaves the keyboard
@@ -88,6 +123,15 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         case loaded
         case failed(String)
         case processTerminated
+    }
+
+    struct PageStart {
+        let sampleRate: Double
+        let bufferFrames: Double
+        let device: String
+        /// The page opened the input its last start did, without listing devices.
+        let rememberedInput: Bool
+        let steps: [CaptureTimeline.Step: TimeInterval]
     }
 
     var onEvent: ((Event) -> Void)?
@@ -234,20 +278,20 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
         switch type {
         case "started":
-            onEvent?(.started(
+            guard let steps = body["steps"] as? [String: Double], let remembered = body["remembered"] as? Bool else { return }
+            onEvent?(.started(PageStart(
                 sampleRate: (body["rate"] as? Double) ?? 16_000,
                 bufferFrames: (body["frames"] as? Double) ?? 1024,
                 device: (body["device"] as? String) ?? "unknown",
-                steps: CaptureSteps(
-                    listedAt: (body["listed"] as? Double).map { $0 / 1000 },
-                    openedAt: (body["opened"] as? Double).map { $0 / 1000 },
-                    microphoneAt: (body["mic"] as? Double).map { $0 / 1000 },
-                    audioAt: (body["audio"] as? Double).map { $0 / 1000 }
-                )
-            ))
+                rememberedInput: remembered,
+                steps: Dictionary(uniqueKeysWithValues: steps.compactMap { name, ms in
+                    CaptureTimeline.Step(rawValue: name).map { ($0, ms / 1000) }
+                })
+            )))
         case "pcm":
-            guard let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded) else { return }
-            onEvent?(.samples(data, peak: Float((body["peak"] as? Double) ?? 0)))
+            guard let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded),
+                  let at = body["at"] as? Double else { return }
+            onEvent?(.samples(data, peak: Float((body["peak"] as? Double) ?? 0), at: at / 1000))
         case "state":
             onEvent?(.state(KeyboardCapturePageState(
                 cause: (body["cause"] as? String) ?? "unknown",
@@ -364,7 +408,10 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
       }
     }
     async function hexStart(label, builtIn, voiceIsolation) {
+      // The start's steps, under their `CaptureTimeline.Step` names.
+      const steps = { asked: Date.now() };
       while (stopping) await stopping;
+      steps.unblocked = Date.now();
       if (running) return;
       running = true;
       // A hexStop while this start waits (a slide off the Hex key right after touch-down)
@@ -377,22 +424,24 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         const choosing = !!label || builtIn;
         const choice = label + "|" + builtIn;
         let id = choosing && remembered && remembered.choice === choice ? remembered.id : null;
+        let usesRemembered = !!id;
         if (choosing && !id && hasPermissionLabels) id = await chosenMicrophone(label, builtIn);
         if (stale()) return;
-        const listed = Date.now();
+        steps.devices = Date.now();
         try {
           s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
         } catch (error) {
           // The remembered input is gone: list the devices as a first start does.
           if (!remembered || remembered.id !== id) throw error;
           remembered = null;
+          usesRemembered = false;
           id = await chosenMicrophone(label, builtIn);
           if (stale()) return;
           s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
         }
         if (stale()) return release(s);
         hasPermissionLabels = true;
-        const opened = Date.now();
+        steps.getUserMedia = Date.now();
         const openedTrack = s.getAudioTracks()[0];
         const openedLabel = (openedTrack && openedTrack.label) || "";
         const alreadyMatches = wanted(label, builtIn, openedLabel);
@@ -408,7 +457,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         const finalTrack = s.getAudioTracks()[0];
         const finalDeviceId = id || (finalTrack && finalTrack.getSettings().deviceId) || null;
         remembered = choosing && finalDeviceId && finalTrack && wanted(label, builtIn, finalTrack.label) ? { choice, id: finalDeviceId } : null;
-        const mic = Date.now();
+        steps.microphone = Date.now();
         try { c = new AudioContext({ sampleRate: 16000 }); } catch (e) { c = new AudioContext(); }
         await c.resume();
         if (stale()) return release(s, c);
@@ -434,13 +483,14 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
           const bytes = new Uint8Array(pcm.buffer);
           let binary = "";
           for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-          post({ type: "pcm", data: btoa(binary), peak });
+          post({ type: "pcm", data: btoa(binary), peak, at: Date.now() });
           if (flushed) flushed();
         };
         source.connect(node);
         node.connect(ctx.destination);
         revive = setInterval(heal, 250);
-        post({ type: "started", rate: ctx.sampleRate, frames: bufferFrames, device: stream.getAudioTracks()[0].label, listed, opened, mic, audio: Date.now() });
+        steps.audio = Date.now();
+        post({ type: "started", rate: ctx.sampleRate, frames: bufferFrames, device: stream.getAudioTracks()[0].label, remembered: usesRemembered, steps });
       } catch (error) {
         if (stale()) return release(s, c);
         running = false;

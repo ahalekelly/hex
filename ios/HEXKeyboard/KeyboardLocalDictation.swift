@@ -65,13 +65,12 @@ final class KeyboardLocalDictation {
     }
 
     /// Startup and streaming resources for one active capture. Holding `AudioSink` inside
-    /// `.awaitingFirstAudio` and `.streaming` makes `.recording` without a PCM file unrepresentable
-    /// and replaces `startPending`, `pcmFile`, `live`, `sendHeld`, and `timeline`.
+    /// `.awaitingFirstAudio` and `.streaming` makes `.recording` without a PCM file unrepresentable.
     @MainActor
     private enum CaptureResources {
-        case awaitingAudioSession(timeline: CaptureTimeline)
-        case awaitingPage(timeline: CaptureTimeline)
-        case awaitingFirstAudio(sink: AudioSink, timeline: CaptureTimeline)
+        case awaitingAudioSession
+        case awaitingPage
+        case awaitingFirstAudio(sink: AudioSink)
         case streaming(sink: AudioSink, audioStartedAt: TimeInterval)
 
         var isStreaming: Bool {
@@ -81,7 +80,7 @@ final class KeyboardLocalDictation {
 
         mutating func discard() {
             switch self {
-            case .awaitingFirstAudio(var sink, _), .streaming(var sink, _):
+            case .awaitingFirstAudio(var sink), .streaming(var sink, _):
                 sink.discard()
             case .awaitingAudioSession, .awaitingPage:
                 break
@@ -90,7 +89,7 @@ final class KeyboardLocalDictation {
 
         func sendMemoryWarning() {
             switch self {
-            case .awaitingFirstAudio(let sink, _), .streaming(let sink, _):
+            case .awaitingFirstAudio(let sink), .streaming(let sink, _):
                 sink.live?.memoryWarning()
             case .awaitingAudioSession, .awaitingPage:
                 break
@@ -103,6 +102,7 @@ final class KeyboardLocalDictation {
         let job: Job
         let requestedAt: TimeInterval
         var watch: KeyboardCaptureWatch
+        var timeline: CaptureTimeline
         var resources: CaptureResources
         var loudness: Float = -62
         var stopRequested = false
@@ -590,7 +590,8 @@ final class KeyboardLocalDictation {
             releaseAudioSession()
             KeyboardProbeLog.shared.write("FAILED: \(detail ?? message) \(KeyboardProbeLog.memory())")
             setSession(.failed(message: message, until: Date().timeIntervalSince1970 + 6))
-        case .capturing(let state):
+        case .capturing(var state):
+            state.timeline.mark(.kept)
             setSession(.active(state))
             let liveLabel = state.resources.isStreaming ? "already live" : "waiting for first audio"
             KeyboardProbeLog.shared.write("touch-down capture kept after \(Int((Date().timeIntervalSince1970 - state.requestedAt) * 1000)) ms (\(liveLabel))")
@@ -623,15 +624,15 @@ final class KeyboardLocalDictation {
             corrections: corrections()
         )
         let job = Job(id: jobID, document: currentDocument(), preferences: preferences)
-        let timeline = CaptureTimeline(
-            pressedAt: min(pressedAt ?? requestedTime, requestedTime),
-            requestedAt: requestedTime
-        )
+        var timeline = CaptureTimeline(pressedAt: min(pressedAt ?? requestedTime, requestedTime))
+        timeline.mark(.start, at: requestedTime)
+        if !armed { timeline.mark(.kept, at: requestedTime) }
         let state = CapturingState(
             job: job,
             requestedAt: requestedTime,
             watch: KeyboardCaptureWatch(startedAt: requestedTime),
-            resources: .awaitingAudioSession(timeline: timeline)
+            timeline: timeline,
+            resources: .awaitingAudioSession
         )
         guard let capture = acquireCaptureForStart(in: host) else {
             fail(UserFacingError.Context.microphone.fallback, detail: "No memory or slot for secondary capture web view")
@@ -644,14 +645,16 @@ final class KeyboardLocalDictation {
         }
         let voiceIsolationEnabled = VoiceIsolationSettings().isEnabled
         let label = armed ? ", touch-down" : ""
+        _ = mutateCapturing(jobID: jobID) { $0.timeline.mark(.prepared) }
         Self.audioSessionQueue.async { [weak self, weak capture] in
             log.write("start(web\(label)): mic=\(Self.describe(AVAudioApplication.shared.recordPermission)) app=\(appAllowed ? "granted" : "no") speech=\(Self.describe(SFSpeechRecognizer.authorizationStatus())) \(KeyboardProbeLog.memory())")
             let otherAudio = AVAudioSession.sharedInstance().isOtherAudioPlaying
             let input = Self.microphone(for: microphone, voiceIsolation: voiceIsolationEnabled)
+            let readyAt = Date().timeIntervalSince1970
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, let capture, self.capture === capture,
-                          self.advanceFromAudioSession(jobID: jobID) else { return }
+                          self.advanceFromAudioSession(jobID: jobID, readyAt: readyAt) else { return }
                     self.otherAudioAtStart = self.otherAudioAtStart || otherAudio
                     capture.start(
                         microphone: input?.name,
@@ -664,21 +667,15 @@ final class KeyboardLocalDictation {
         return jobID
     }
 
-    private func advanceFromAudioSession(jobID: String) -> Bool {
-        switch session {
-        case .armed(.capturing(var state)) where state.job.id == jobID:
-            guard case .awaitingAudioSession(let timeline) = state.resources else { return false }
-            state.resources = .awaitingPage(timeline: timeline)
-            setSession(.armed(.capturing(state)))
-            return true
-        case .active(var state) where state.job.id == jobID:
-            guard case .awaitingAudioSession(let timeline) = state.resources else { return false }
-            state.resources = .awaitingPage(timeline: timeline)
-            setSession(.active(state))
-            return true
-        default:
-            return false
+    private func advanceFromAudioSession(jobID: String, readyAt: TimeInterval) -> Bool {
+        var advanced = false
+        _ = mutateCapturing(jobID: jobID) { state in
+            guard case .awaitingAudioSession = state.resources else { return }
+            state.timeline.mark(.session, at: readyAt)
+            state.resources = .awaitingPage
+            advanced = true
         }
+        return advanced
     }
 
     /// Asks the video or music the capture interrupted to resume (`InterruptedAudio`), once
@@ -769,24 +766,23 @@ final class KeyboardLocalDictation {
     private func handle(_ event: KeyboardWebCapture.Event, jobID: String, requestedAt: Date) {
         let log = KeyboardProbeLog.shared
         switch event {
-        case .started(let sampleRate, let bufferFrames, let device, let steps):
-            log.write("web capture started in \(Int(Date().timeIntervalSince(requestedAt) * 1000)) ms at \(Int(sampleRate)) Hz (-> \(Int(KeyboardPCMFile.targetSampleRate)) Hz) from \(device) \(KeyboardProbeLog.memory())")
+        case .started(let start):
+            let sampleRate = start.sampleRate
+            log.write("web capture started in \(Int(Date().timeIntervalSince(requestedAt) * 1000)) ms at \(Int(sampleRate)) Hz (-> \(Int(KeyboardPCMFile.targetSampleRate)) Hz) from \(start.device) \(KeyboardProbeLog.memory())")
             var openError: Error?
             var accepted = false
             let matched = mutateCapturing(jobID: jobID) { state in
-                guard case .awaitingPage(var timeline) = state.resources else { return }
+                guard case .awaitingPage = state.resources else { return }
                 accepted = true
                 if let capture {
-                    timeline.noteStarted(capture: capture, steps: steps, sampleRate: sampleRate, bufferFrames: bufferFrames)
+                    state.timeline.noteStarted(capture: capture, start: start)
                 }
                 do {
                     let url = FileManager.default.temporaryDirectory.appendingPathComponent("keyboard-\(jobID).wav")
                     let pcmFile = try KeyboardPCMFile(url: url, inputSampleRate: sampleRate)
                     let live = KeyboardLiveDictation.start(sampleRate: sampleRate, text: liveText)
-                    state.resources = .awaitingFirstAudio(
-                        sink: AudioSink(pcmFile: pcmFile, live: live),
-                        timeline: timeline
-                    )
+                    state.resources = .awaitingFirstAudio(sink: AudioSink(pcmFile: pcmFile, live: live))
+                    state.timeline.mark(.fileOpen)
                 } catch {
                     openError = error
                 }
@@ -800,16 +796,18 @@ final class KeyboardLocalDictation {
                 capture?.stop(discardPendingBuffer: true)
                 fail(UserFacingError.Context.microphone.fallback, detail: "Could not create audio file: \(Self.describe(openError))")
             }
-        case .samples(let data, let peak):
+        case .samples(let data, let peak, let capturedAt):
             guard !data.isEmpty else { return }
             let now = Date().timeIntervalSince1970
             var stopAfterFirstChunk = false
             _ = mutateCapturing(jobID: jobID) { state in
                 state.watch.heardAudio(at: now)
                 state.loudness = peak > 0 ? max(-62, 20 * log10(peak)) : -62
+                if let line = state.timeline.noteBuffer(peak: peak, capturedAt: capturedAt, receivedAt: now) {
+                    log.writeStart("\(line) \(KeyboardProbeLog.memory())")
+                }
                 switch state.resources {
-                case .awaitingFirstAudio(var sink, let timeline):
-                    log.write("\(timeline.firstBuffer(at: now)) \(KeyboardProbeLog.memory())")
+                case .awaitingFirstAudio(var sink):
                     sink.append(data)
                     state.resources = .streaming(sink: sink, audioStartedAt: now)
                     stopAfterFirstChunk = state.stopRequested
