@@ -1102,8 +1102,9 @@ app, a warm session and the Action Button each kept 59.8 s.
   Always use iPhone microphone: left on it reads as Automatic, turned off as
   Bluetooth. In-keyboard dictation asks WebKit for the same input by name
   (`deviceId`), read from the keyboard's own session. Labels are readable only once the page
-  has had the microphone, so the first start for a microphone opens WebKit's default, finds
-  the ID and opens the microphone again by it; the keyboard then saves the ID
+  has had the microphone, so a start without an ID for it opens WebKit's default on a new
+  page, finds the ID and opens the microphone again by it; a page that has had the microphone
+  finds the ID first and opens once. The keyboard then saves the ID
   (`KeyboardWebCapture.savedIDs`) and later starts ask for it directly. A start without an ID
   records from a connected Bluetooth headset, though WebKit labels the track as the iPhone's
   microphone. WebKit's capture session (`playAndRecord`,
