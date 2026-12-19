@@ -140,6 +140,8 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     private var isLoaded = false
     private var startWhenLoaded = false
     private var capturing = false
+    /// The page echoes it, so a late message from an earlier start never reaches a new one.
+    private var startID = 0
     private var stopWaiters: [() -> Void] = []
     private(set) var isTornDown = false
 
@@ -152,6 +154,14 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
             guard !stopWaiters.isEmpty else { return }
             tearDown()
         }
+    }
+
+    /// A new start takes the page over, with `onEvent` for its events only. Whoever waited for
+    /// the last stop to let the audio session go no longer needs to.
+    func beginStart(onEvent: @escaping (Event) -> Void) {
+        startID += 1
+        stopWaiters.removeAll()
+        self.onEvent = onEvent
     }
 
     private func didStop() {
@@ -202,7 +212,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         let label = microphone
             .flatMap { try? JSONEncoder().encode($0) }
             .flatMap { String(data: $0, encoding: .utf8) } ?? "null"
-        webView.evaluateJavaScript("hexStart(\(label), \(builtInFallback), \(voiceIsolation))")
+        webView.evaluateJavaScript("hexStart(\(startID), \(label), \(builtInFallback), \(voiceIsolation))")
     }
 
     func attach(to host: UIView) {
@@ -218,7 +228,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
 
     func stop(discardPendingBuffer: Bool = false) {
         startWhenLoaded = false
-        webView.evaluateJavaScript("hexStop(\(discardPendingBuffer))")
+        webView.evaluateJavaScript("hexStop(\(startID), \(discardPendingBuffer))")
     }
 
     #if targetEnvironment(simulator)
@@ -232,7 +242,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     func tearDown() {
         guard !isTornDown else { return }
         isTornDown = true
-        webView.evaluateJavaScript("hexStop(true)")
+        webView.evaluateJavaScript("hexStop(\(startID), true)")
         webView.loadHTMLString("", baseURL: nil)
         didStop()
         onEvent = nil
@@ -275,7 +285,8 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String,
+              type == "capability" || body["start"] as? Int == startID else { return }
         switch type {
         case "started":
             guard let steps = body["steps"] as? [String: Double], let remembered = body["remembered"] as? Bool else { return }
@@ -317,7 +328,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
 
     private static let page = """
     <!doctype html><meta charset="utf-8"><script>
-    let ctx, stream, source, node, running = false, generation = 0, revive = null, hasPermissionLabels = false;
+    let ctx, stream, source, node, running = false, startID = 0, generation = 0, revive = null, hasPermissionLabels = false;
     // A stop waiting for the buffer the processor still holds (`hexStop`), and its end, which a
     // new start waits for.
     let flushed = null, stopping = null;
@@ -357,7 +368,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
       const key = state.context + state.muted + state.ended;
       if (key === reported && cause === "check") return;
       reported = key;
-      post({ type: "state", cause, ...state, at: Date.now() });
+      post({ type: "state", start: startID, cause, ...state, at: Date.now() });
     }
     function listen(t) {
       t.onmute = () => { if (t === track()) mutedAt = Date.now(); report("mute"); };
@@ -407,17 +418,18 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         backoff = Math.min(8000, backoff * 2);
       }
     }
-    async function hexStart(label, builtIn, voiceIsolation) {
+    async function hexStart(number, label, builtIn, voiceIsolation) {
       // The start's steps, under their `CaptureTimeline.Step` names.
       const steps = { asked: Date.now() };
-      while (stopping) await stopping;
-      steps.unblocked = Date.now();
-      if (running) return;
-      running = true;
       // A hexStop while this start waits (a slide off the Hex key right after touch-down)
       // makes it stale: it releases what it opened instead of going on.
       const start = ++generation;
       const stale = () => start !== generation;
+      while (stopping) await stopping;
+      steps.unblocked = Date.now();
+      if (stale() || running) return;
+      running = true;
+      startID = number;
       const audio = voiceIsolation ? isolated : base;
       let s = null, c = null;
       try {
@@ -483,27 +495,27 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
           const bytes = new Uint8Array(pcm.buffer);
           let binary = "";
           for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-          post({ type: "pcm", data: btoa(binary), peak, at: Date.now() });
+          post({ type: "pcm", start: number, data: btoa(binary), peak, at: Date.now() });
           if (flushed) flushed();
         };
         source.connect(node);
         node.connect(ctx.destination);
         revive = setInterval(heal, 250);
         steps.audio = Date.now();
-        post({ type: "started", rate: ctx.sampleRate, frames: bufferFrames, device: stream.getAudioTracks()[0].label, remembered: usesRemembered, steps });
+        post({ type: "started", start: number, rate: ctx.sampleRate, frames: bufferFrames, device: stream.getAudioTracks()[0].label, remembered: usesRemembered, steps });
       } catch (error) {
         if (stale()) return release(s, c);
         running = false;
         // What it opened before taking it on; hexStop releases what it took.
         if (s !== stream) release(s, c);
-        post({ type: "error", message: (error && (error.name + ": " + error.message)) || String(error) });
+        post({ type: "error", start: number, message: (error && (error.name + ": " + error.message)) || String(error) });
       }
     }
     // The processor hands audio over 4,096 samples at a time (85 ms at 48 kHz), so at a stop it
     // still holds the end of what was said before the tap: the stop waits for that buffer (at
     // most 250 ms, for a context that went quiet) before it lets the microphone go. A second
     // stop meanwhile (the keyboard hiding) stops at once.
-    async function hexStop(discardBuffer = false) {
+    async function hexStop(number, discardBuffer) {
       generation++;
       const wasRunning = running;
       running = false;
@@ -525,7 +537,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
       nextReopen = 0;
       backoff = 1000;
       reported = "";
-      post({ type: "stopped" });
+      post({ type: "stopped", start: number });
       if (wasRunning) stopping = null;
       done();
     }
