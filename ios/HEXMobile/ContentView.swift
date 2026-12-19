@@ -370,6 +370,9 @@ struct ContentView: View {
     }
 
     /// A wide window's other column: the four pages and the links below them.
+    private static let appVersion = ReviewPrompt.currentAppVersion
+    private static let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+
     private var homeLinksColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsCard {
@@ -470,6 +473,12 @@ struct ContentView: View {
                     AcknowledgementsView()
                 }
             }
+
+            Text("Version \(Self.appVersion) (\(Self.appBuild))")
+                .font(.footnote)
+                .foregroundStyle(HexTheme.textMuted)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity)
         }
     }
 
@@ -576,7 +585,6 @@ struct ContentView: View {
             DotScopeView(
                 phase: stageScopePhase,
                 tuning: .bar(leadingInset: leadInset, trailingInset: trailInset, fade: 28.0, spacing: 3.5),
-                drawPlate: false,
                 loudnessProvider: { [weak dictation] in dictation?.loudnessDB ?? -120.0 }
             )
             .clipShape(Capsule())
@@ -820,7 +828,6 @@ struct ContentView: View {
                                 DotScopeView(
                                     phase: handoffScopePhase,
                                     tuning: .bar(leadingInset: leadInset, trailingInset: trailInset, fade: 30.0, spacing: 3.5),
-                                    drawPlate: false,
                                     loudnessProvider: { [weak dictation] in dictation?.loudnessDB ?? -120.0 }
                                 )
                                 .clipShape(Capsule())

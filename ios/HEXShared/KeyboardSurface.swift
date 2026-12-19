@@ -6,15 +6,18 @@ import UIKit
 final class KeyboardClockModel: ObservableObject {
     @Published private(set) var recordingText: String = "0:00"
     @Published private(set) var warmRemainingText: String = "15m"
+    /// The seconds the texts show. The keyboard polls 30 times a second while recording, and
+    /// formatting the clock each time took a quarter of the poll.
+    private var recordingSecond = 0
+    private var warmSecond = 0
 
     func update(recordingElapsed: TimeInterval?, warmRemaining: TimeInterval?) {
-        if let recordingElapsed {
-            let formatted = HexTheme.formatClock(recordingElapsed)
-            if formatted != recordingText {
-                recordingText = formatted
-            }
+        if let recordingElapsed, Int(recordingElapsed) != recordingSecond {
+            recordingSecond = Int(recordingElapsed)
+            recordingText = HexTheme.formatClock(recordingElapsed)
         }
-        if let warmRemaining, warmRemaining > 0 {
+        if let warmRemaining, warmRemaining > 0, Int(warmRemaining.rounded(.up)) != warmSecond {
+            warmSecond = Int(warmRemaining.rounded(.up))
             let formatted = HexTheme.formatRemaining(warmRemaining)
             if formatted != warmRemainingText {
                 warmRemainingText = formatted
@@ -425,10 +428,9 @@ enum KeyboardSetupCopy {
     static let fullAccessNeeded = String(localized: "Allow Full Access to dictate")
 }
 
-/// Metal-free stand-in for the resting Dot Scope bar. Mounting it instead of
-/// `DotScopeView` keeps the keyboard extension's launch path off the GPU: no
-/// device, command queue, render pipelines, `CAMetalLayer`, display link, or
-/// idle simulation steps before the first frame.
+/// Static stand-in for the resting Dot Scope bar. Mounting it instead of
+/// `DotScopeView` keeps the display link and the idle simulation steps off the
+/// keyboard extension's launch path.
 private struct KeyboardRestingDotBar: View {
     let isDark: Bool
     let leadingInset: CGFloat
@@ -500,7 +502,7 @@ struct KeyboardSurfaceView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: KeyboardViewModel
-    /// The keyboard extension sets this so its process never builds the Metal
+    /// The keyboard extension sets this so its process never builds the
     /// scope before a stage needs it. The app's docked keyboard preview keeps
     /// the live scope mounted at rest.
     var defersDotScopeUntilActive = false
@@ -675,7 +677,7 @@ struct KeyboardSurfaceView: View {
     /// and ✕, which puts the note away. A tap on the words does nothing.
     private func noteActions(_ note: BarNote, palette p: KeyboardChromePalette) -> some View {
         HStack(spacing: 6) {
-            if note == .translation || model.dictationBlock?.opensHex == true {
+            if note == .translation || model.dictationBlock?.action != nil {
                 openHexChip(note, palette: p)
             }
 
@@ -708,7 +710,7 @@ struct KeyboardSurfaceView: View {
             case .dictationBlock: model.openHexForDictationBlock()
             }
         } label: {
-            Text("Open Hex")
+            Text(note == .translation ? String(localized: "Open Hex") : model.dictationBlock?.action ?? "")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(p.textBase)
                 .lineLimit(1)
@@ -812,6 +814,13 @@ struct KeyboardSurfaceView: View {
             HStack(spacing: 6) {
                 HexStatusDot(color: HexTheme.danger, size: 6.5)
                 KeyboardRecordingClockText(clock: model.clock, color: p.textBase)
+                if model.isOffline {
+                    Text("Offline: sends when back online")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(p.textMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             .hexTrayReveal(slot == .recording, reduceMotion: reduceMotion, offsetY: 2)
 
@@ -1199,7 +1208,6 @@ struct KeyboardSurfaceView: View {
                 DotScopeView(
                     phase: model.dotScopePhase,
                     tuning: .bar(leadingInset: leadInset, trailingInset: trailInset, fade: 28.0, spacing: 3.5),
-                    drawPlate: false,
                     loudnessProvider: { [weak model] in model?.liveLoudnessDB ?? -62.0 }
                 )
                 .clipShape(Capsule())
@@ -1315,7 +1323,7 @@ struct KeyboardSurfaceView: View {
             DispatchQueue.main.async {
                 guard pressBegan else { return }
                 holdTimer?.cancel()
-                hold.cancel()
+                if hold.cancel() == .abandon { model.onHexKeyAbandon?() }
                 pressBegan = false
             }
         }
@@ -1336,6 +1344,8 @@ struct KeyboardSurfaceView: View {
                 guard pressBegan else {
                     pressBegan = true
                     holdTookPress = false
+                    // In-keyboard dictation opens the microphone now; a slide drops it.
+                    model.onHexKeyPress?(Date().timeIntervalSince1970)
                     guard canHoldToTalk else { return }
                     hold.touchDown(at: value.startLocation)
                     holdTimer?.cancel()
@@ -1357,7 +1367,9 @@ struct KeyboardSurfaceView: View {
                 holdTimer?.cancel()
                 holdTimer = nil
                 pressBegan = false
-                if hold.touchUp() == .release {
+                let output = hold.touchUp()
+                if output == .releaseMenu { model.onHexKeyAbandon?() }
+                if output == .release {
                     model.onStopTap?()
                     // After the button's own touch-up action, which this press must not repeat.
                     DispatchQueue.main.async { holdTookPress = false }
