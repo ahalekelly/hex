@@ -511,8 +511,10 @@ struct KeyboardSurfaceView: View {
     @State private var hold = HexKeyGesture()
     @State private var holdTimer: Task<Void, Never>?
     private enum PressedControl { case well, hexMark }
-    /// The control under the press; a second finger on the other one is ignored.
+    /// The control under the press.
     @State private var pressed: PressedControl?
+    /// The other one, under a second finger: ignored until that finger lifts.
+    @State private var ignored: PressedControl?
     /// This press's hold started the dictation, so the button's tap action skips it.
     @State private var holdTookPress = false
     @GestureState private var isPressingWell = false
@@ -1333,6 +1335,7 @@ struct KeyboardSurfaceView: View {
     /// A cancelled press never reaches onEnded; an ended one already reset.
     private func endCancelledPress(on control: PressedControl) {
         DispatchQueue.main.async {
+            if ignored == control { ignored = nil }
             guard pressed == control else { return }
             holdTimer?.cancel()
             if hold.cancel() == .abandon { model.onHexKeyAbandon?() }
@@ -1340,8 +1343,8 @@ struct KeyboardSurfaceView: View {
         }
     }
 
-    /// The well dictates in the keyboard (a warm session or in-keyboard dictation), so a
-    /// hold there can be push to talk; opening Hex or setup stays a tap.
+    /// The well and the mark dictate in the keyboard (a warm session or in-keyboard dictation),
+    /// so a hold there can be push to talk; opening Hex or setup stays a tap.
     private var canHoldToTalk: Bool {
         model.canPushToTalk
     }
@@ -1353,6 +1356,7 @@ struct KeyboardSurfaceView: View {
         DragGesture(minimumDistance: 0)
             .updating(pressing) { _, pressing, _ in pressing = true }
             .onChanged { value in
+                guard ignored != control else { return }
                 guard pressed != nil else {
                     pressed = control
                     holdTookPress = false
@@ -1370,13 +1374,17 @@ struct KeyboardSurfaceView: View {
                     }
                     return
                 }
-                guard pressed == control else { return }
+                guard pressed == control else {
+                    ignored = control
+                    return
+                }
                 if hold.touchMoved(to: value.location) == .openMenu {
                     // Moved away: not a hold.
                     holdTimer?.cancel()
                 }
             }
             .onEnded { _ in
+                if ignored == control { ignored = nil }
                 guard pressed == control else { return }
                 holdTimer?.cancel()
                 holdTimer = nil

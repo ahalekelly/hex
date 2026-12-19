@@ -1470,7 +1470,7 @@ final class KeyboardViewController: UIInputViewController {
         kept.offline && connectivity.isOnline == true && kept.document != nil && kept.document == currentDocument
     }
 
-    /// Records the Hex key's (or Dictate's) touch-down timestamp and starts in-keyboard capture
+    /// Records the touch-down's time (Hex key, Dictate or the bar's mark) and starts in-keyboard capture
     /// at once, so `getUserMedia` runs while the touch becomes a tap or a hold. Sliding onto
     /// the style menu, or a cancelled touch, discards it after the microphone indicator has
     /// shown and other audio has paused for a moment.
