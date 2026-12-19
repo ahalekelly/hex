@@ -191,6 +191,38 @@ final class DotScopeTests: XCTestCase {
         XCTAssertEqual(sim.pose.trailingInset, 77.0, accuracy: 0.35)
     }
 
+    func testImagesDrawEachDotInItsGridCellAndFadeOutAtTheEnds() throws {
+        for (look, size) in [(DotScopeLook.strip, (width: 963, height: 84)), (.ios, (width: 1119, height: 132))] {
+            let tuning = DotScopeTuning.bar(fade: 24, spacing: 2.7).fitted(pixelWidth: size.width, pixelHeight: size.height, scale: 3)
+            let sim = DotScopeSimulation(tuning: tuning)
+            sim.restart(reduceMotion: false, shown: true)
+            for _ in 0..<60 {
+                sim.advance(dt: 1.0 / 60.0, stage: .recording, visible: true, loudness: -30.0, reduceMotion: false)
+            }
+            let (dots, glow) = sim.images(scale: 3, look: look, isDark: true)
+            let cell = Int((tuning.spacing * 3).rounded())
+            XCTAssertEqual([dots.width, dots.height], [sim.columns * cell, sim.rows * cell])
+            XCTAssertEqual([glow.width, glow.height], [sim.columns + 2, sim.rows + 2])
+            func alphas(_ image: CGImage) throws -> [UInt8] {
+                let pixels = try XCTUnwrap(image.dataProvider?.data) as Data
+                return (0..<image.width * image.height).map { pixels[$0 * 4 + 3] }
+            }
+
+            let middle = (sim.columns / 4..<sim.columns * 3 / 4).flatMap { column in
+                (0..<sim.rows).map { $0 * sim.columns + column }
+            }
+            let brightest = try XCTUnwrap(middle.max { sim.dots[$0].x < sim.dots[$1].x })
+            let x = brightest % sim.columns * cell + cell / 2
+            let y = brightest / sim.columns * cell + cell / 2
+            let dotAlphas = try alphas(dots)
+            XCTAssertGreaterThan(dotAlphas[y * dots.width + x], 150)
+            XCTAssertGreaterThan(try XCTUnwrap(alphas(glow).max()), 10)
+            for corner in try [dotAlphas.first, dotAlphas.last, alphas(glow).first, alphas(glow).last] {
+                XCTAssertLessThan(try XCTUnwrap(corner), 3)
+            }
+        }
+    }
+
     func testHostViewLoudnessUpdatesNeverResetSimulationClock() {
         var liveDB: Float = -34.0
         let host = DotScopeHostView(tuning: .bar(leadingInset: 45, trailingInset: 77))
