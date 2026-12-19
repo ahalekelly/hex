@@ -207,9 +207,11 @@ final class DotScopeTests: XCTestCase {
                     return frame.baseAddress.load(fromByteOffset: y * frame.bytesPerRow + x * 4 + 3, as: UInt8.self)
                 }
             }
+            XCTAssertEqual(frame.width, sim.columns * grid.cell)
+            XCTAssertEqual(frame.height, sim.rows * grid.cell + 1 + sim.rows + 2)
             frame.lock(options: .readOnly, seed: nil)
             let dotAlphas = alphas(grid.dotsSize, top: 0)
-            let glowAlphas = alphas(grid.glowSize, top: grid.dotsSize.height)
+            let glowAlphas = alphas(grid.glowSize, top: grid.glowTop)
             frame.unlock(options: .readOnly, seed: nil)
 
             let middle = (sim.columns / 4..<sim.columns * 3 / 4).flatMap { column in

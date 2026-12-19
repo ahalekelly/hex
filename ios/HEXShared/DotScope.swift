@@ -1216,7 +1216,7 @@ final class DotScopeHostView: UIView {
     var isDark = true {
         didSet {
             if isDark != oldValue {
-                renderCurrentFrame()
+                setNeedsLayout()
             }
         }
     }
@@ -1224,7 +1224,7 @@ final class DotScopeHostView: UIView {
     var look: DotScopeLook = .ios {
         didSet {
             if look != oldValue {
-                renderCurrentFrame()
+                setNeedsLayout()
             }
         }
     }
@@ -1326,7 +1326,7 @@ final class DotScopeHostView: UIView {
         applyEffectiveTuning(jumpLayout: !hasFittedInitialLayout)
         updateAnimatingState()
         if displayLink?.isPaused != false {
-            renderCurrentFrame()
+            setNeedsLayout()
         }
     }
 
@@ -1349,7 +1349,7 @@ final class DotScopeHostView: UIView {
             observeVisibility()
             ensureDisplayLink()
             updateAnimatingState()
-            renderCurrentFrame()
+            setNeedsLayout()
         } else {
             visibilityObservations.removeAll()
             displayLink?.invalidate()
@@ -1417,7 +1417,7 @@ final class DotScopeHostView: UIView {
         seedForSnapshotIfNeeded()
         updateAnimatingState()
         if displayLink?.isPaused != false {
-            renderCurrentFrame()
+            setNeedsLayout()
         }
     }
 
@@ -1524,6 +1524,8 @@ final class DotScopeHostView: UIView {
         }
     }
 
+    /// Runs once a layout pass and once a display-link tick: the renderer's three surfaces leave
+    /// room for two frames before Core Animation commits.
     private func renderCurrentFrame() {
         guard bounds.width > 8, bounds.height > 8 else { return }
         CATransaction.begin()
@@ -1542,7 +1544,7 @@ final class DotScopeHostView: UIView {
         )
         dotsLayer.frame = CGRect(origin: origin, size: size)
         glowLayer.frame = dotsLayer.frame.insetBy(dx: -cell / scale, dy: -cell / scale)
-        for (sublayer, top, part) in [(dotsLayer, 0, grid.dotsSize), (glowLayer, grid.dotsSize.height, grid.glowSize)] {
+        for (sublayer, top, part) in [(dotsLayer, 0, grid.dotsSize), (glowLayer, grid.glowTop, grid.glowSize)] {
             sublayer.contentsRect = CGRect(
                 x: 0, y: CGFloat(top) / CGFloat(frame.height),
                 width: CGFloat(part.width) / CGFloat(frame.width), height: CGFloat(part.height) / CGFloat(frame.height)
