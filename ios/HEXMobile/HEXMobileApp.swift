@@ -4,7 +4,7 @@ import UIKit
 @main
 struct HEXMobileApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var dictation = DictationController.shared
+    @State private var dictation: DictationController
     @State private var openedFromKeyboard = Self.initialOpenedFromKeyboard
     @State private var showSetup = SettingsSnapshotFixture.showsSetupSheet
     @State private var openPage: SettingsPage?
@@ -27,6 +27,18 @@ struct HEXMobileApp: App {
         KeyboardParakeetSettings().applyLaunchArguments()
         SettingsSnapshotFixture.applyDefaults()
         #endif
+        #if !HEX_RESEARCH
+        if #available(iOS 27, *), ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            #if DEBUG
+            if !Self.hasDebugSnapshotScene { _ = DiagnosticReports.monitor }
+            #else
+            _ = DiagnosticReports.monitor
+            #endif
+        }
+        #endif
+        // Before the controller's launch reads them: it would start an on-device model's download.
+        CloudDictation.turnOffOnDeviceSpeech()
+        _dictation = State(initialValue: DictationController.shared)
         KeyboardParakeetSettings().forgetUnavailableWithoutReason()
         HexInbox.sweep()
     }

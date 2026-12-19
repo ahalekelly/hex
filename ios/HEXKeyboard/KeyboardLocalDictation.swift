@@ -18,6 +18,8 @@ final class KeyboardLocalDictation {
         let document: UUID?
         var preferences: DictationPipeline.Preferences
         var interrupted = false
+        /// A retried kept recording's first failure (`KeyboardKeptRecording.at`).
+        var keptSince: TimeInterval?
         /// The finished recording's file name and length, once it stopped.
         var recording: (fileName: String, seconds: TimeInterval)?
         /// Where the recording stopped when the keyboard closed during it.
@@ -284,16 +286,18 @@ final class KeyboardLocalDictation {
     }
 
     /// Memory left below iOS's limit for this keyboard that the first dictation needs to start:
-    /// the capture web view, its page and WebKit's first use (7–11 MB in the simulator with
-    /// the recording screen), the Metal scope's device and pipeline (about 3.5 MB of GPU
-    /// memory the simulator doesn't count) and drawables, with margin. iOS ends a keyboard
-    /// that passes its limit, which varies by model (testers' 4 GB iPhones hit it), and
-    /// switches to the system keyboard; short of this, Dictate opens Hex instead.
-    static let startHeadroomNeeded = 32 * 1_048_576
+    /// the capture web view, its page and WebKit's first use with the recording screen (7 MB
+    /// in the simulator on the dictation bar, 13 MB on the full keyboard), and about as much
+    /// again for margin. iOS ends a keyboard that passes its limit, which varies by model
+    /// (testers' 4 GB iPhones hit it), and switches to the system keyboard; short of this,
+    /// Dictate opens Hex instead.
+    static let startHeadroomNeeded = 24 * 1_048_576
     /// Later dictations reuse the loaded web view, so only the capture and recording screen
     /// start (1–5 MB in the simulator on the dictation bar; up to 8 MB on the full keyboard,
-    /// which rebuilds its recording strip and briefly peaks leaving it).
-    static let restartHeadroomNeeded = 24 * 1_048_576
+    /// which rebuilds its recording strip and briefly peaks leaving it), doubled for margin.
+    /// An iPhone measures the same, as the recording screen uses no GPU memory: a later
+    /// dictation peaks about 4 MB up on an iPhone 16 Pro.
+    static let restartHeadroomNeeded = 16 * 1_048_576
 
     /// Whether in-keyboard dictation can start without passing the memory limit. Where iOS
     /// doesn't say (0, the simulator), it can.
@@ -527,12 +531,40 @@ final class KeyboardLocalDictation {
     /// `pressedAt` is the Hex key's touch-down (wall clock), where the start's timeline begins.
     /// A capture armed at touch-down becomes this dictation.
     func start(in host: UIView, microphone: MicrophoneChoice, pressedAt: TimeInterval? = nil) {
+        KeyboardKeptRecording.discard()
         if case .armed = session {
             keepArmed()
             return
         }
         guard !isActive else { return }
         begin(in: host, microphone: microphone, pressedAt: pressedAt, armed: false)
+    }
+
+    /// A failed transcription's recording is kept for Retry (`KeyboardKeptRecording`): says what
+    /// failed, for the keyboard to offer Retry beside it.
+    var onKeptRecording: ((String) -> Void)?
+
+    /// Retry: sends the kept recording again, into the field the keyboard is in now.
+    func retryKeptRecording() {
+        guard #available(iOS 26.0, *), !isActive, let kept = KeyboardKeptRecording.take() else { return }
+        KeyboardProbeLog.shared.write("retrying a kept recording: \(String(format: "%.1f", kept.seconds)) s")
+        let preferences = DictationPipeline.Preferences.current(style: KeyboardBridge().style, corrections: corrections())
+        let job = Job(id: UUID().uuidString, document: currentDocument(), preferences: preferences)
+        job.keptSince = kept.at
+        transcribe(job, url: kept.url, seconds: kept.seconds)
+    }
+
+    /// Touch-down on the Hex key or Dictate: capture starts now, unseen, so the microphone
+    /// opens while the touch becomes a tap or a hold (`start` keeps it) or a slide or a
+    /// cancelled touch (`discard` drops it, with nothing transcribed).
+    func arm(in host: UIView, microphone: MicrophoneChoice, pressedAt: TimeInterval) {
+        // Without the microphone, the tap's own start says so.
+        guard !isActive, Self.microphoneAllowed else { return }
+        guard let jobID = begin(in: host, microphone: microphone, pressedAt: pressedAt, armed: true) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.armedTimeout) { [weak self] in
+            guard let self, case .armed(let armed) = self.session, armed.job.id == jobID else { return }
+            self.discard(reason: "never kept")
+        }
     }
 
     /// The touch became a slide (the style menu) or was cancelled: the touch-down capture
@@ -582,6 +614,7 @@ final class KeyboardLocalDictation {
             fail("Allow the microphone in Hex first")
             return nil
         }
+        CloudTranscription.connect()
         let jobID = UUID().uuidString
         let requestedAt = Date()
         let requestedTime = requestedAt.timeIntervalSince1970
@@ -604,6 +637,7 @@ final class KeyboardLocalDictation {
             fail(UserFacingError.Context.microphone.fallback, detail: "No memory or slot for secondary capture web view")
             return nil
         }
+        KeyboardMemoryTally.count(.dictation)
         setSession(armed ? .armed(.capturing(state)) : .active(state))
         capture.onEvent = { [weak self] event in
             self?.handle(event, jobID: jobID, requestedAt: requestedAt)
@@ -1031,7 +1065,7 @@ final class KeyboardLocalDictation {
                 KeyboardInterruptedRecording.clear(jobID: record.jobID)
             }
             do {
-                let (heard, language, _) = try await KeyboardTranscription.transcribe(
+                let (heard, language, _) = try await KeyboardCloudTranscription.transcribe(
                     record.url, hints: preferences.recognitionHints, audioSeconds: record.seconds
                 )
                 let steps = await DictationPipeline(preferences: preferences, language: language.identifier)
@@ -1153,9 +1187,15 @@ final class KeyboardLocalDictation {
             setSession(.idle)
             return
         }
+        transcribe(job, url: file.url, seconds: seconds)
+    }
+
+    /// Transcribes `job`'s recording and finishes the job with its text, or fails it.
+    @available(iOS 26.0, *)
+    private func transcribe(_ job: Job, url: URL, seconds: TimeInterval) {
+        let jobID = job.id
         let transcribingStartedAt = Date().timeIntervalSince1970
         setSession(.transcribing(job: job, startedAt: transcribingStartedAt, task: nil))
-        let url = file.url
         job.recording = (url.lastPathComponent, seconds)
         if job.interrupted {
             job.stoppedAfter = seconds
@@ -1168,7 +1208,7 @@ final class KeyboardLocalDictation {
             defer { Self.transcribingJobs.remove(job.id) }
             let started = Date()
             do {
-                let (heard, language, engine) = try await KeyboardTranscription.transcribe(url, hints: hints, audioSeconds: seconds)
+                let (heard, language, engine) = try await KeyboardCloudTranscription.transcribe(url, hints: hints, audioSeconds: seconds)
                 // A recording left for the next keyboard stays until its text is held.
                 if !job.interrupted { try? FileManager.default.removeItem(at: url) }
                 let locale = language.identifier
@@ -1225,8 +1265,16 @@ final class KeyboardLocalDictation {
                     )
                 ))
             } catch {
-                // Given up on with the keyboard gone, its recording waits for the next keyboard.
-                if !(job.interrupted && Task.isCancelled) {
+                let message = UserFacingError.message(for: error, context: .transcription)
+                let failure = error as? CloudTranscriptionFailure
+                let kept = !job.interrupted && !Task.isCancelled && failure?.isWorthRetrying == true
+                if kept {
+                    KeyboardKeptRecording.keep(
+                        url, seconds: seconds, message: message, offline: failure?.isOffline == true,
+                        document: job.document, since: job.keptSince ?? Date().timeIntervalSince1970
+                    )
+                } else if !(job.interrupted && Task.isCancelled) {
+                    // Given up on with the keyboard gone, its recording waits for the next keyboard.
                     try? FileManager.default.removeItem(at: url)
                     KeyboardInterruptedRecording.clear(jobID: job.id)
                 }
@@ -1235,10 +1283,8 @@ final class KeyboardLocalDictation {
                 if EmptyCapture.endsQuietly(error) {
                     self.endQuietly("no speech")
                 } else {
-                    self.fail(
-                        UserFacingError.message(for: error, context: .transcription),
-                        detail: "Transcription failed: \(Self.describe(error))"
-                    )
+                    self.fail(message, detail: "Transcription failed: \(Self.describe(error))")
+                    if kept { self.onKeptRecording?(message) }
                 }
             }
         }
