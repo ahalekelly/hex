@@ -6,13 +6,14 @@ import UIKit
 final class KeyboardClockModel: ObservableObject {
     @Published private(set) var recordingText: String = "0:00"
     @Published private(set) var warmRemainingText: String = "15m"
+    /// The second `recordingText` shows. The keyboard polls 30 times a second while recording, and
+    /// formatting the clock each time took a quarter of the poll.
+    private var recordingSecond = 0
 
     func update(recordingElapsed: TimeInterval?, warmRemaining: TimeInterval?) {
-        if let recordingElapsed {
-            let formatted = HexTheme.formatClock(recordingElapsed)
-            if formatted != recordingText {
-                recordingText = formatted
-            }
+        if let recordingElapsed, Int(recordingElapsed) != recordingSecond {
+            recordingSecond = Int(recordingElapsed)
+            recordingText = HexTheme.formatClock(recordingElapsed)
         }
         if let warmRemaining, warmRemaining > 0 {
             let formatted = HexTheme.formatRemaining(warmRemaining)
