@@ -213,6 +213,11 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         set { UserDefaults.standard.set(newValue, forKey: "captureDeviceIDs") }
     }
 
+    private var savedID: String? {
+        get { Self.savedIDs[savedIDKey] }
+        set { if newValue != savedID { Self.savedIDs[savedIDKey] = newValue } }
+    }
+
     private var savedIDKey: String { microphone ?? (builtInFallback ? "built-in" : "default") }
 
     /// Records from the input labelled `microphone` (`KeyboardLocalDictation.microphone(for:)`),
@@ -235,7 +240,6 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
                 .flatMap { try? JSONEncoder().encode($0) }
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "null"
         }
-        let savedID = Self.savedIDs[savedIDKey]
         webView.evaluateJavaScript("hexStart(\(startID), \(literal(microphone)), \(builtInFallback), \(voiceIsolation), \(literal(savedID)))")
     }
 
@@ -315,7 +319,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         case "started":
             guard let steps = body["steps"] as? [String: Double],
                   let input = (body["input"] as? String).flatMap(CaptureTimeline.Input.init) else { return }
-            Self.savedIDs[savedIDKey] = body["savedID"] as? String
+            savedID = body["savedID"] as? String
             onEvent?(.started(PageStart(
                 sampleRate: (body["rate"] as? Double) ?? 16_000,
                 bufferFrames: (body["frames"] as? Double) ?? 1024,
@@ -327,6 +331,8 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
                     CaptureTimeline.Step(rawValue: name).map { ($0, ms / 1000) }
                 })
             )))
+        case "rejected":
+            savedID = nil
         case "pcm":
             guard let encoded = body["data"] as? String, let data = Data(base64Encoded: encoded),
                   let at = body["at"] as? Double else { return }
@@ -475,9 +481,13 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         try {
           s = await open(id);
         } catch (error) {
-          if (input !== "saved") throw error;
+          // Any other error (a busy microphone, no permission) isn't about the ID.
+          if (input !== "saved" || !["OverconstrainedError", "NotFoundError"].includes(error.name)) throw error;
           rejection = error.name;
-          await list();
+          post({ type: "rejected", start: number });
+          id = null;
+          input = "default";
+          if (hasPermissionLabels) await list();
           if (stale()) return;
           s = await open(id);
         }

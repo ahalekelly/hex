@@ -528,8 +528,7 @@ final class KeyboardLocalDictation {
     /// doesn't have entitlements to record audio"), so capture runs in WebKit's media
     /// process through getUserMedia, attributed to Hex's microphone permission.
     /// The page asks for Settings › Microphone's input by name (`microphone(for:)`): left to
-    /// itself, WebKit takes the input of the route already playing, the iPhone's microphone
-    /// while a car or headphones play over A2DP, whatever the setting.
+    /// itself, iOS records from a connected Bluetooth headset, whatever the setting.
     /// WebKit's capture session doesn't mix: other apps' video and music pause while it
     /// records, and `releaseAudioSession` asks them to resume afterwards.
     /// `pressedAt` is the Hex key's touch-down (wall clock), where the start's timeline begins.
