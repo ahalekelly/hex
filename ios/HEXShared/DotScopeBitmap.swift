@@ -6,7 +6,8 @@ import simd
 /// 30 MB of driver memory, and older iPhones allow the whole keyboard extension 77 MB.
 extension DotScopeSimulation {
     /// The current frame: the dots, and the glow to scale up behind them, which has one pixel
-    /// per dot. Both cover the dot grid exactly; the grid sits centered in the tuning's bounds.
+    /// per dot inside a ring of clear ones, so it fades out past the outer dots. Both sit
+    /// centered in the tuning's bounds.
     func images(scale: CGFloat, look: DotScopeLook, isDark: Bool) -> (dots: CGImage, glow: CGImage) {
         // Read once: a class property read per dot costs more than the drawing.
         let (tuning, columns, rows, dots, pose) = (tuning, columns, rows, dots, pose)
@@ -50,7 +51,7 @@ extension DotScopeSimulation {
         let underLit = strip ? spreadLight(dots, columns: columns, rows: rows) : []
 
         let dotsContext = bitmap(width: columns * cell, height: rows * cell)
-        let glowContext = bitmap(width: columns, height: rows)
+        let glowContext = bitmap(width: columns + 2, height: rows + 2)
         let dotsPixels = dotsContext.data!.assumingMemoryBound(to: UInt32.self)
         let glowPixels = glowContext.data!.assumingMemoryBound(to: UInt32.self)
         for j in 0..<rows {
@@ -80,10 +81,9 @@ extension DotScopeSimulation {
                     return g * exp(-dx * dx / (2 * sx * sx) - yn * yn / (2 * sy * sy))
                 }
                 let light = strip
-                    ? 1 - exp(-0.9 * underLit[index])
+                    ? (1 - exp(-0.9 * underLit[index])) * smoothstep(1, 8, half.x - abs(x)) * smoothstep(1, 8, half.y - abs(y))
                     : lobeAt(half.x + x, lobe) + lobeAt(half.x - x, lobe * 0.92)
-                let edge = smoothstep(0, 10, gridHalf.x - abs(x)) * smoothstep(0, 10, gridHalf.y - abs(y))
-                glowPixels[index] = premultiplied(glowColor, alpha: light * edge * window * glowStrength)
+                glowPixels[(j + 1) * (columns + 2) + i + 1] = premultiplied(glowColor, alpha: light * window * glowStrength)
 
                 let rim = half.y - length(SIMD2(max(abs(x) - half.x + half.y, 0), y))
                 let shown = window * pose.opacity * smoothstep(rimFade.0, rimFade.1, rim)

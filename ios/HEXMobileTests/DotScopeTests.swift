@@ -202,7 +202,7 @@ final class DotScopeTests: XCTestCase {
             let (dots, glow) = sim.images(scale: 3, look: look, isDark: true)
             let cell = Int((tuning.spacing * 3).rounded())
             XCTAssertEqual([dots.width, dots.height], [sim.columns * cell, sim.rows * cell])
-            XCTAssertEqual([glow.width, glow.height], [sim.columns, sim.rows])
+            XCTAssertEqual([glow.width, glow.height], [sim.columns + 2, sim.rows + 2])
             func alphas(_ image: CGImage) throws -> [UInt8] {
                 let pixels = try XCTUnwrap(image.dataProvider?.data) as Data
                 return (0..<image.width * image.height).map { pixels[$0 * 4 + 3] }
