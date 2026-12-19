@@ -616,10 +616,31 @@ final class KeyboardLocalDictation {
             fail("Allow the microphone in Hex first")
             return nil
         }
-        CloudTranscription.connect()
         let jobID = UUID().uuidString
         let requestedAt = Date()
         let requestedTime = requestedAt.timeIntervalSince1970
+        let voiceIsolationEnabled = VoiceIsolationSettings().isEnabled
+        let label = armed ? ", touch-down" : ""
+        // Before the preparation below, which it overlaps: its answer waits for the main thread.
+        Self.audioSessionQueue.async { [weak self] in
+            log.write("start(web\(label)): mic=\(Self.describe(AVAudioApplication.shared.recordPermission)) app=\(appAllowed ? "granted" : "no") speech=\(Self.describe(SFSpeechRecognizer.authorizationStatus())) \(KeyboardProbeLog.memory())")
+            let otherAudio = AVAudioSession.sharedInstance().isOtherAudioPlaying
+            let input = Self.microphone(for: microphone, voiceIsolation: voiceIsolationEnabled)
+            let readyAt = Date().timeIntervalSince1970
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.advanceFromAudioSession(jobID: jobID, readyAt: readyAt),
+                          let capture = self.capture else { return }
+                    self.otherAudioAtStart = self.otherAudioAtStart || otherAudio
+                    capture.start(
+                        microphone: input?.name,
+                        builtInFallback: microphone != .bluetooth,
+                        voiceIsolation: voiceIsolationEnabled
+                    )
+                }
+            }
+        }
+        CloudTranscription.connect()
         let preferences = DictationPipeline.Preferences.current(
             style: KeyboardBridge().style,
             corrections: corrections()
@@ -644,27 +665,7 @@ final class KeyboardLocalDictation {
         capture.onEvent = { [weak self] event in
             self?.handle(event, jobID: jobID, requestedAt: requestedAt)
         }
-        let voiceIsolationEnabled = VoiceIsolationSettings().isEnabled
-        let label = armed ? ", touch-down" : ""
         _ = mutateCapturing(jobID: jobID) { $0.timeline.mark(.prepared) }
-        Self.audioSessionQueue.async { [weak self, weak capture] in
-            log.write("start(web\(label)): mic=\(Self.describe(AVAudioApplication.shared.recordPermission)) app=\(appAllowed ? "granted" : "no") speech=\(Self.describe(SFSpeechRecognizer.authorizationStatus())) \(KeyboardProbeLog.memory())")
-            let otherAudio = AVAudioSession.sharedInstance().isOtherAudioPlaying
-            let input = Self.microphone(for: microphone, voiceIsolation: voiceIsolationEnabled)
-            let readyAt = Date().timeIntervalSince1970
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, let capture, self.capture === capture,
-                          self.advanceFromAudioSession(jobID: jobID, readyAt: readyAt) else { return }
-                    self.otherAudioAtStart = self.otherAudioAtStart || otherAudio
-                    capture.start(
-                        microphone: input?.name,
-                        builtInFallback: microphone != .bluetooth,
-                        voiceIsolation: voiceIsolationEnabled
-                    )
-                }
-            }
-        }
         return jobID
     }
 

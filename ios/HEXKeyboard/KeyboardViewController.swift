@@ -1477,10 +1477,11 @@ final class KeyboardViewController: UIInputViewController {
     private func hexKeyPressed(at time: TimeInterval) {
         hexKeyPressedAt = time
         guard viewModel.route == .inKeyboard,
-              viewModel.stagePhase == .idle || viewModel.stagePhase == .failed,
-              CloudTranscription.keyProblem() == nil else { return }
+              viewModel.stagePhase == .idle || viewModel.stagePhase == .failed else { return }
         KeyboardNeuralLM.shared.yieldForDictation()
         localDictation.arm(in: view, microphone: bridge.microphone, pressedAt: time)
+        // The microphone opens no sooner than this returns, so without a key it never does.
+        if CloudTranscription.keyProblem() != nil { localDictation.discard(reason: "no key") }
     }
 
     /// The touch-down that led to this start, if it was the Hex key's in the last 2 s.
