@@ -554,8 +554,8 @@ not be there.
   model go at once and nothing loads for 300 s; where the keyboard's limit is under 160 MB
   it steps aside while the keyboard dictates and loads again after. A load that failed or
   wasn't planned for the Neural Engine is not tried again in that keyboard, and one the
-  keyboard did not live through (a note in the App Group) not for a week, or until the
-  switch is turned off and on.
+  keyboard did not live through (a note in the App Group) not for a week, or until the app
+  updates or the switch is turned off and on.
 - **Going forward (`FullKeyboardEngine.syncTypingLM`, `TypingDecoder+NeuralLM`):** at each
   word boundary the keys hand the model the current line before the cursor (at most 160
   characters, `TypingLMContext.key`), and it works out the next word's odds off the main
