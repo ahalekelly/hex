@@ -6,7 +6,8 @@ import simd
 /// The dots' grid in pixels: each dot has its own square cell. One surface holds the dots and,
 /// below them, the glow to scale up behind them, because each surface costs two kernel calls a
 /// frame to lock and unlock. The glow has one pixel per dot inside a ring of clear ones, so it
-/// fades out past the outer dots.
+/// fades out past the outer dots. A clear row parts the two, because scaling the glow up blends
+/// in half a pixel from outside it.
 struct DotScopeGrid: Equatable {
     let columns: Int
     let rows: Int
@@ -14,7 +15,8 @@ struct DotScopeGrid: Equatable {
 
     var dotsSize: (width: Int, height: Int) { (columns * cell, rows * cell) }
     var glowSize: (width: Int, height: Int) { (columns + 2, rows + 2) }
-    var surfaceSize: (width: Int, height: Int) { (max(dotsSize.width, glowSize.width), dotsSize.height + glowSize.height) }
+    var glowTop: Int { dotsSize.height + 1 }
+    var surfaceSize: (width: Int, height: Int) { (max(dotsSize.width, glowSize.width), glowTop + glowSize.height) }
 }
 
 /// Draws the Dot Scope on the CPU. Any Metal rendering, however small, costs the process about
@@ -34,10 +36,12 @@ final class DotScopeRenderer {
     init(grid: DotScopeGrid) {
         self.grid = grid
         frames = (0..<3).map { _ in
-            IOSurface(properties: [
+            let surface = IOSurface(properties: [
                 .width: grid.surfaceSize.width, .height: grid.surfaceSize.height,
                 .bytesPerElement: 4, .pixelFormat: kCVPixelFormatType_32BGRA,
             ])!
+            surface.setAttachment(CGColorSpace(name: CGColorSpace.sRGB)!.copyPropertyList()!, forKey: kIOSurfaceColorSpace as String)
+            return surface
         }
         stamps = DotStamps(cell: grid.cell)
     }
@@ -75,7 +79,7 @@ final class DotScopeRenderer {
         let pixels = frame.baseAddress.assumingMemoryBound(to: UInt32.self)
         let stride = frame.bytesPerRow / 4
         for j in 0..<grid.rows {
-            let glowRow = pixels + (grid.dotsSize.height + 1 + j) * stride + 1
+            let glowRow = pixels + (grid.glowTop + 1 + j) * stride + 1
             for i in 0..<grid.columns {
                 let index = j * grid.columns + i
                 let place = places[index]
