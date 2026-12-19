@@ -62,7 +62,7 @@ struct ExperimentsSettingsPage: View {
 
     private var smartContextOn: Bool {
         _ = revision
-        return FullKeyboardSettings().smartContextAutocorrect && TypingLMHardwareGate.isEligible()
+        return FullKeyboardSettings().smartContextAutocorrect && TypingLMDownload.shared.isEligible
     }
 
     private var spatialAutocorrectOn: Bool {
@@ -108,33 +108,35 @@ struct ExperimentsSettingsPage: View {
             whileDictatingRow
             SettingsDivider()
 
-            SettingsToggleRow(
-                title: String(localized: "Two-language dictation"),
-                detail: String(localized: "Checks a second keyboard language and keeps the better match"),
-                isOn: toggleBinding(
-                    { TwoLanguageDictationSettings().isEnabled },
-                    { TwoLanguageDictationSettings().isEnabled = $0 }
+            if CloudDictation.showsOnDeviceSpeech {
+                SettingsToggleRow(
+                    title: String(localized: "Two-language dictation"),
+                    detail: String(localized: "Checks a second keyboard language and keeps the better match"),
+                    isOn: toggleBinding(
+                        { TwoLanguageDictationSettings().isEnabled },
+                        { TwoLanguageDictationSettings().isEnabled = $0 }
+                    )
                 )
-            )
 
-            SettingsDivider()
+                SettingsDivider()
 
-            SettingsToggleRow(
-                title: String(localized: "Show what goes in"),
-                detail: String(localized: "The words over the keys are provisional: the text Hex inserts can read differently. This shows that text for a moment before it goes in."),
-                isOn: toggleBinding(
-                    { ShowWhatGoesInSettings().isEnabled },
-                    { ShowWhatGoesInSettings().isEnabled = $0 }
+                SettingsToggleRow(
+                    title: String(localized: "Show what goes in"),
+                    detail: String(localized: "The words over the keys are provisional: the text Hex inserts can read differently. This shows that text for a moment before it goes in."),
+                    isOn: toggleBinding(
+                        { ShowWhatGoesInSettings().isEnabled },
+                        { ShowWhatGoesInSettings().isEnabled = $0 }
+                    )
                 )
-            )
-            SettingsToggleRow(
-                title: String(localized: "Live words from the speech model"),
-                detail: String(localized: "The words over the keys come from the speech model that writes your text, so they read like what goes in. Uses more battery while you dictate."),
-                isOn: toggleBinding(
-                    { ParakeetLiveWordsSettings().isEnabled },
-                    { ParakeetLiveWordsSettings().isEnabled = $0 }
+                SettingsToggleRow(
+                    title: String(localized: "Live words from the speech model"),
+                    detail: String(localized: "The words over the keys come from the speech model that writes your text, so they read like what goes in. Uses more battery while you dictate."),
+                    isOn: toggleBinding(
+                        { ParakeetLiveWordsSettings().isEnabled },
+                        { ParakeetLiveWordsSettings().isEnabled = $0 }
+                    )
                 )
-            )
+            }
 
             SettingsDivider()
 
@@ -159,6 +161,7 @@ struct ExperimentsSettingsPage: View {
             )
             .disabled(!cleanupAvailability.isAvailable)
 
+            if CloudDictation.showsOnDeviceSpeech {
             SettingsDivider()
 
             SettingsToggleRow(
@@ -183,6 +186,7 @@ struct ExperimentsSettingsPage: View {
                     DictationController.shared.cohereNanoChanged()
                     revision += 1
                 }
+            }
             }
         }
     }
@@ -457,7 +461,7 @@ struct ExperimentsSettingsPage: View {
                 title: String(localized: "Smart context autocorrect"),
                 detail: String(localized: "Understands the sentence to catch wrong words across languages"),
                 isOn: toggleBinding(
-                    { FullKeyboardSettings().smartContextAutocorrect && TypingLMHardwareGate.isEligible() },
+                    { FullKeyboardSettings().smartContextAutocorrect && TypingLMDownload.shared.isEligible },
                     { enabled in
                         FullKeyboardSettings().smartContextAutocorrect = enabled
                         if enabled {
@@ -468,11 +472,11 @@ struct ExperimentsSettingsPage: View {
                     }
                 )
             )
-            .disabled(!TypingLMHardwareGate.isEligible())
+            .disabled(!TypingLMDownload.shared.isEligible)
 
             // Its model's state while it is on, and wherever the model is still on the
             // iPhone, so Remove is always in reach; on an iPhone that can't run it, why.
-            if smartContextOn || !TypingLMHardwareGate.isEligible() || TypingLMDownload.shared.isInstalled {
+            if smartContextOn || !TypingLMDownload.shared.isEligible || TypingLMDownload.shared.isInstalled {
                 SmartContextStatus(download: TypingLMDownload.shared)
             }
 

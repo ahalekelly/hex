@@ -16,7 +16,7 @@ nonisolated enum KeyboardLaunchWork {
     /// Memory left below iOS's limit for the keyboard that the optional work needs: what the
     /// first in-keyboard dictation needs (`KeyboardLocalDictation.startHeadroomNeeded`), as
     /// the capture page is that dictation's start made early.
-    static let optionalHeadroomNeeded = 32 * 1_048_576
+    static let optionalHeadroomNeeded = 24 * 1_048_576
 
     /// Never after a memory warning in this process; otherwise with enough headroom where
     /// iOS says (`os_proc_available_memory`, 0 where it doesn't, as in the simulator).
