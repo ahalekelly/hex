@@ -620,7 +620,7 @@ final class KeyboardLocalDictation {
         let requestedTime = requestedAt.timeIntervalSince1970
         let voiceIsolationEnabled = VoiceIsolationSettings().isEnabled
         let label = armed ? ", touch-down" : ""
-        // Ended here, not by `setSession`: it deactivates the session set up next, and waits for it.
+        // `setSession` would end it only after the session is set up, deactivating it again.
         Self.warmDucking.end()
         // Before the preparation below, which it overlaps: its answer waits for the main thread.
         Self.audioSessionQueue.async { [weak self] in
@@ -663,7 +663,7 @@ final class KeyboardLocalDictation {
         }
         KeyboardMemoryTally.count(.dictation)
         setSession(armed ? .armed(.capturing(state)) : .active(state))
-        capture.onEvent = { [weak self] event in
+        capture.beginStart { [weak self] event in
             self?.handle(event, jobID: jobID, requestedAt: requestedAt)
         }
         _ = mutateCapturing(jobID: jobID) { $0.timeline.mark(.prepared) }
