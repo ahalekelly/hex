@@ -1721,9 +1721,10 @@ emoji font draws them. Nothing leaves the iPhone.
 
 Both `HEXMobile` and `HEXKeyboard` render Hex's desktop menu-bar braided
 oscilloscope (`src/rune_hud/dot_scope.rs`, `src/rune_hud.wgsl`) on a
-`CADisplayLink`, pausing at 0% CPU once settled in idle. Each frame is two
-bitmaps drawn on the CPU: the dots, each stamped in its own cell of whole pixels,
-over a glow of one pixel per dot that Core Animation scales up. `HEXKeyboard` must not render
+`CADisplayLink`, pausing at 0% CPU once settled in idle. Each frame is
+drawn on the CPU into an IOSurface shared with the render server, one of three used in
+turn: the dots, each stamped in its own cell of whole pixels, and a glow of one pixel
+per dot that Core Animation scales up behind them. `HEXKeyboard` must not render
 with Metal: doing so at all costs about 30 MB of GPU driver memory, and some
 iPhones allow a keyboard 77 MB. Code that uses Metal, such as the app's
 home-indicator swipe cue (`HomeSwipeCue.swift`), therefore lives in `HEXMobile`,

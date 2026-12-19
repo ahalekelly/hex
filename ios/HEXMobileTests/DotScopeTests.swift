@@ -199,25 +199,28 @@ final class DotScopeTests: XCTestCase {
             for _ in 0..<60 {
                 sim.advance(dt: 1.0 / 60.0, stage: .recording, visible: true, loudness: -30.0, reduceMotion: false)
             }
-            let (dots, glow) = sim.images(scale: 3, look: look, isDark: true)
-            let cell = Int((tuning.spacing * 3).rounded())
-            XCTAssertEqual([dots.width, dots.height], [sim.columns * cell, sim.rows * cell])
-            XCTAssertEqual([glow.width, glow.height], [sim.columns + 2, sim.rows + 2])
-            func alphas(_ image: CGImage) throws -> [UInt8] {
-                let pixels = try XCTUnwrap(image.dataProvider?.data) as Data
-                return (0..<image.width * image.height).map { pixels[$0 * 4 + 3] }
+            let grid = DotScopeGrid(columns: sim.columns, rows: sim.rows, cell: Int((tuning.spacing * 3).rounded()))
+            let frame = DotScopeRenderer(grid: grid).draw(sim, look: look, isDark: true)
+            func alphas(_ part: (width: Int, height: Int), top: Int) -> [UInt8] {
+                (0..<part.width * part.height).map { pixel in
+                    let (x, y) = (pixel % part.width, top + pixel / part.width)
+                    return frame.baseAddress.load(fromByteOffset: y * frame.bytesPerRow + x * 4 + 3, as: UInt8.self)
+                }
             }
+            frame.lock(options: .readOnly, seed: nil)
+            let dotAlphas = alphas(grid.dotsSize, top: 0)
+            let glowAlphas = alphas(grid.glowSize, top: grid.dotsSize.height)
+            frame.unlock(options: .readOnly, seed: nil)
 
             let middle = (sim.columns / 4..<sim.columns * 3 / 4).flatMap { column in
                 (0..<sim.rows).map { $0 * sim.columns + column }
             }
             let brightest = try XCTUnwrap(middle.max { sim.dots[$0].x < sim.dots[$1].x })
-            let x = brightest % sim.columns * cell + cell / 2
-            let y = brightest / sim.columns * cell + cell / 2
-            let dotAlphas = try alphas(dots)
-            XCTAssertGreaterThan(dotAlphas[y * dots.width + x], 150)
-            XCTAssertGreaterThan(try XCTUnwrap(alphas(glow).max()), 10)
-            for corner in try [dotAlphas.first, dotAlphas.last, alphas(glow).first, alphas(glow).last] {
+            let x = brightest % sim.columns * grid.cell + grid.cell / 2
+            let y = brightest / sim.columns * grid.cell + grid.cell / 2
+            XCTAssertGreaterThan(dotAlphas[y * grid.dotsSize.width + x], 150)
+            XCTAssertGreaterThan(try XCTUnwrap(glowAlphas.max()), 10)
+            for corner in [dotAlphas.first, dotAlphas.last, glowAlphas.first, glowAlphas.last] {
                 XCTAssertLessThan(try XCTUnwrap(corner), 3)
             }
         }

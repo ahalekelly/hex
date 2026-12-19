@@ -1198,6 +1198,7 @@ final class DotScopeHostView: UIView {
     private var hasFittedInitialLayout = false
     private let glowLayer = CALayer()
     private let dotsLayer = CALayer()
+    private var renderer: DotScopeRenderer?
     private let proxy = DisplayLinkProxy()
     private var displayLink: CADisplayLink?
     private var lastTargetTimestamp: CFTimeInterval?
@@ -1257,13 +1258,14 @@ final class DotScopeHostView: UIView {
         }
     }
 
-    /// Releases the display link and the bitmaps.
+    /// Releases the display link and the surfaces.
     func tearDown() {
         displayLink?.invalidate()
         displayLink = nil
         visibilityObservations.removeAll()
         glowLayer.contents = nil
         dotsLayer.contents = nil
+        renderer = nil
     }
 
     @available(*, unavailable)
@@ -1527,18 +1529,26 @@ final class DotScopeHostView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let scale = max(1.0, traitCollection.displayScale)
-        let (dots, glow) = simulation.images(scale: scale, look: look, isDark: isDark)
-        let size = CGSize(width: CGFloat(dots.width) / scale, height: CGFloat(dots.height) / scale)
+        let cell = (CGFloat(simulation.tuning.spacing) * scale).rounded()
+        let grid = DotScopeGrid(columns: simulation.columns, rows: simulation.rows, cell: Int(cell))
+        let renderer = renderer.flatMap { $0.grid == grid ? $0 : nil } ?? DotScopeRenderer(grid: grid)
+        self.renderer = renderer
+        let frame = renderer.draw(simulation, look: look, isDark: isDark)
+        let size = CGSize(width: CGFloat(grid.columns) * cell / scale, height: CGFloat(grid.rows) * cell / scale)
         // On whole pixels, so each dot's pixels land on the screen's.
         let origin = CGPoint(
             x: ((bounds.width - size.width) / 2 * scale).rounded() / scale,
             y: ((bounds.height - size.height) / 2 * scale).rounded() / scale
         )
         dotsLayer.frame = CGRect(origin: origin, size: size)
-        dotsLayer.contents = dots
-        let cell = size.width / CGFloat(glow.width - 2)
-        glowLayer.frame = dotsLayer.frame.insetBy(dx: -cell, dy: -cell)
-        glowLayer.contents = glow
+        glowLayer.frame = dotsLayer.frame.insetBy(dx: -cell / scale, dy: -cell / scale)
+        for (sublayer, top, part) in [(dotsLayer, 0, grid.dotsSize), (glowLayer, grid.dotsSize.height, grid.glowSize)] {
+            sublayer.contentsRect = CGRect(
+                x: 0, y: CGFloat(top) / CGFloat(frame.height),
+                width: CGFloat(part.width) / CGFloat(frame.width), height: CGFloat(part.height) / CGFloat(frame.height)
+            )
+            sublayer.contents = frame
+        }
         CATransaction.commit()
     }
 }

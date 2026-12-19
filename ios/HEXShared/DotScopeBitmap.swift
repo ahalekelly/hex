@@ -1,46 +1,65 @@
 import Accelerate
-import CoreGraphics
+import CoreVideo
+import IOSurface
 import simd
+
+/// The dots' grid in pixels: each dot has its own square cell. One surface holds the dots and,
+/// below them, the glow to scale up behind them, because each surface costs two kernel calls a
+/// frame to lock and unlock. The glow has one pixel per dot inside a ring of clear ones, so it
+/// fades out past the outer dots.
+struct DotScopeGrid: Equatable {
+    let columns: Int
+    let rows: Int
+    let cell: Int
+
+    var dotsSize: (width: Int, height: Int) { (columns * cell, rows * cell) }
+    var glowSize: (width: Int, height: Int) { (columns + 2, rows + 2) }
+    var surfaceSize: (width: Int, height: Int) { (max(dotsSize.width, glowSize.width), dotsSize.height + glowSize.height) }
+}
 
 /// Draws the Dot Scope on the CPU. Any Metal rendering, however small, costs the process about
 /// 30 MB of driver memory, and older iPhones allow the whole keyboard extension 77 MB.
-extension DotScopeSimulation {
-    /// The current frame: the dots, and the glow to scale up behind them, which has one pixel
-    /// per dot inside a ring of clear ones, so it fades out past the outer dots. Both sit
-    /// centered in the tuning's bounds.
-    func images(scale: CGFloat, look: DotScopeLook, isDark: Bool) -> (dots: CGImage, glow: CGImage) {
+///
+/// It draws into surfaces shared with the render server, because allocating, sending and freeing
+/// an image every frame costs more than drawing it.
+final class DotScopeRenderer {
+    let grid: DotScopeGrid
+    /// Core Animation shows a surface only when a layer's contents change to it, and may still be
+    /// reading the last two.
+    private let frames: [IOSurface]
+    private var next = 0
+    private let stamps: DotStamps
+    private var layout: DotLayout?
+
+    init(grid: DotScopeGrid) {
+        self.grid = grid
+        frames = (0..<3).map { _ in
+            IOSurface(properties: [
+                .width: grid.surfaceSize.width, .height: grid.surfaceSize.height,
+                .bytesPerElement: 4, .pixelFormat: kCVPixelFormatType_32BGRA,
+            ])!
+        }
+        stamps = DotStamps(cell: grid.cell)
+    }
+
+    /// The simulation's current frame, premultiplied, laid out as `grid` says.
+    func draw(_ simulation: DotScopeSimulation, look: DotScopeLook, isDark: Bool) -> IOSurface {
         // Read once: a class property read per dot costs more than the drawing.
-        let (tuning, columns, rows, dots, pose) = (tuning, columns, rows, dots, pose)
-        let pitch = tuning.spacing
-        let cell = Int((pitch * Float(scale)).rounded())
-        let half = SIMD2(tuning.width, tuning.height) * 0.5
-        let gridHalf = SIMD2(Float(columns), Float(rows)) * 0.5 * pitch
+        let (grid, stamps, tuning, dots, pose) = (grid, stamps, simulation.tuning, simulation.dots, simulation.pose)
+        let key = DotLayout.Key(tuning: tuning, look: look, leadingInset: pose.leadingInset, trailingInset: pose.trailingInset)
+        if layout?.key != key {
+            layout = DotLayout(key: key, grid: grid)
+        }
+        let places = layout!.places
+
         let strip = look == .strip
         let palette = strip
             ? DotScopePalette.strip(isDark: isDark, pose: pose, saturation: tuning.saturation)
             : DotScopePalette.palette(isDark: isDark, pose: pose, saturation: tuning.saturation)
-
-        // Every dot fits inside its own cell of whole pixels, so a few sizes of dot, drawn once
-        // a frame, are stamped without blending.
-        let sizes = 32
-        let smallest = 0.2 * Float(cell)
-        let sizeStep = 0.22 * Float(cell) / Float(sizes - 1)
-        var stamps = [UInt32](repeating: 0, count: sizes * cell * cell)
-        for size in 0..<sizes {
-            let radius = smallest + Float(size) * sizeStep
-            for y in 0..<cell {
-                for x in 0..<cell {
-                    let distance = length(SIMD2(Float(x), Float(y)) - Float(cell - 1) * 0.5) - radius
-                    stamps[(size * cell + y) * cell + x] = UInt32(smoothstep(0.75, -0.75, distance) * 256)
-                }
-            }
-        }
-
         let unlit: Float = strip ? (isDark ? 0.07 : 0.085) : (isDark ? 0.055 : 0.10)
         let full: Float = strip ? (isDark ? 0.96 : 1.0) : (isDark ? 0.85 : 0.88)
         let curve: Float = isDark ? 0.9 : strip ? 0.75 : 0.76
         let rest = unlit * (0.5 + 0.5 * max(pose.live, pose.cool)) * pose.grid
-        let rimFade: (Float, Float) = strip ? (1.4, 4.6) : (2.0, 6.2)
 
         let mid = mix(palette.base, palette.core, 0.5)
         let glowColor = strip ? mid : isDark ? saturate(mid, 1.5) : mix(saturate(palette.base, 1.8), .one, 0.12)
@@ -48,69 +67,144 @@ extension DotScopeSimulation {
             ? (isDark ? 0.26 : 0.10) * DotScopeLook.stripGlow
             : (isDark ? 0.30 : 0.18) * 0.55)
         let lobe = min(1, pose.glow * 0.85 + 0.045 * max(pose.live, pose.cool * 0.6))
-        let underLit = strip ? spreadLight(dots, columns: columns, rows: rows) : []
+        let underLit = strip ? spreadLight(dots, columns: grid.columns, rows: grid.rows) : []
 
-        let dotsContext = bitmap(width: columns * cell, height: rows * cell)
-        let glowContext = bitmap(width: columns + 2, height: rows + 2)
-        let dotsPixels = dotsContext.data!.assumingMemoryBound(to: UInt32.self)
-        let glowPixels = glowContext.data!.assumingMemoryBound(to: UInt32.self)
-        for j in 0..<rows {
-            let y = (Float(j) + 0.5) * pitch - gridHalf.y
-            let floor = rest * (1 - 0.7 * smoothstep(0.35, 0.95, abs(y) / half.y))
-            let round = half.y - sqrt(max(half.y * half.y - y * y, 0))
-            for i in 0..<columns {
-                let x = (Float(i) + 0.5) * pitch - gridHalf.x
-                let index = j * columns + i
-
-                /// The dots fade out beside the buttons and along the capsule's round ends.
-                func side(inset: Float, distance: Float) -> Float {
-                    let fade = smoothstep(inset + round, inset + round + tuning.windowFade, distance)
-                    return inset > 0.5 ? fade : mix(1, fade, 0.72)
-                }
-                let window = min(
-                    side(inset: pose.leadingInset, distance: half.x + x),
-                    side(inset: pose.trailingInset, distance: half.x - x)
-                )
+        let frame = frames[next]
+        next = (next + 1) % frames.count
+        frame.lock(seed: nil)
+        let pixels = frame.baseAddress.assumingMemoryBound(to: UInt32.self)
+        let stride = frame.bytesPerRow / 4
+        for j in 0..<grid.rows {
+            let glowRow = pixels + (grid.dotsSize.height + 1 + j) * stride + 1
+            for i in 0..<grid.columns {
+                let index = j * grid.columns + i
+                let place = places[index]
 
                 // Under the lit dots, or a soft lobe beside each button.
                 func lobeAt(_ distance: Float, _ g: Float) -> Float {
                     let dx = distance - 28
                     let sx = dx > 0 ? 34 + 36 * g : 26
                     let sy = 0.44 * (0.85 + 0.15 * g)
-                    let yn = y / half.y
-                    return g * exp(-dx * dx / (2 * sx * sx) - yn * yn / (2 * sy * sy))
+                    return g * exp(-dx * dx / (2 * sx * sx) - place.height * place.height / (2 * sy * sy))
                 }
                 let light = strip
-                    ? (1 - exp(-0.9 * underLit[index])) * smoothstep(1, 8, half.x - abs(x)) * smoothstep(1, 8, half.y - abs(y))
-                    : lobeAt(half.x + x, lobe) + lobeAt(half.x - x, lobe * 0.92)
-                glowPixels[(j + 1) * (columns + 2) + i + 1] = premultiplied(glowColor, alpha: light * window * glowStrength)
+                    ? 1 - exp(-0.9 * underLit[index])
+                    : lobeAt(place.leading, lobe) + lobeAt(tuning.width - place.leading, lobe * 0.92)
+                glowRow[i] = premultiplied(glowColor, alpha: light * place.glow * glowStrength)
 
-                let rim = half.y - length(SIMD2(max(abs(x) - half.x + half.y, 0), y))
-                let shown = window * pose.opacity * smoothstep(rimFade.0, rimFade.1, rim)
-                guard shown > 0.001 else { continue }
                 let power = max(dots[index].x, 1e-5)
                 let fresh = dots[index].y
-                let alpha = shown * (floor + (full - floor) * pow(power, curve * mix(1.4, 1, fresh)))
+                let floor = rest * place.rest
+                let alpha = floor + (full - floor) * pow(power, curve * mix(1.4, 1, fresh))
                 let color = premultiplied(
-                    mix(palette.base, palette.core, min(0.9, power * power * 1.1) * mix(0.3, 1, fresh)), alpha: alpha
+                    mix(palette.base, palette.core, min(0.9, power * power * 1.1) * mix(0.3, 1, fresh)),
+                    alpha: place.shown * pose.opacity * alpha
                 )
-                let radius = (0.25 + 0.17 * pow(power, 0.6)) * Float(cell)
+                // In cells.
+                let radius = (0.25 + 0.17 * pow(power, 0.6))
                     * mix(1, mix(0.82, 1, fresh), smoothstep(0.03, 0.2, power))
-                let size = Int((radius - smallest) / sizeStep + 0.5)
-                let corner = dotsPixels + (j * columns * cell + i) * cell
-                stamps.withUnsafeBufferPointer { stamps in
-                    for row in 0..<cell {
-                        let stamp = stamps.baseAddress! + (size * cell + row) * cell
-                        let pixels = corner + row * columns * cell
-                        for column in 0..<cell {
-                            pixels[column] = scaled(color, by: stamp[column])
-                        }
-                    }
+                stamps.stamp(color, radius: radius, at: pixels + (j * stride + i) * grid.cell, stride: stride)
+            }
+        }
+        frame.unlock(seed: nil)
+        return frame
+    }
+}
+
+/// Every dot fits inside its own cell of whole pixels, so a few sizes of dot, drawn once, are
+/// stamped without blending.
+private struct DotStamps {
+    private static let sizes = 32
+    /// In cells.
+    private static let radii: ClosedRange<Float> = 0.2...0.42
+    private static let step = (radii.upperBound - radii.lowerBound) / Float(sizes - 1)
+    private let cell: Int
+    /// Each size's coverage, out of 256.
+    private let coverage: [UInt32]
+
+    init(cell: Int) {
+        self.cell = cell
+        coverage = (0..<Self.sizes).flatMap { size in
+            let radius = (Self.radii.lowerBound + Float(size) * Self.step) * Float(cell)
+            return (0..<cell * cell).map { pixel in
+                let at = SIMD2(Float(pixel % cell), Float(pixel / cell)) - Float(cell - 1) * 0.5
+                return UInt32(smoothstep(0.75, -0.75, length(at) - radius) * 256)
+            }
+        }
+    }
+
+    func stamp(_ color: UInt32, radius: Float, at corner: UnsafeMutablePointer<UInt32>, stride: Int) {
+        let size = Int((radius - Self.radii.lowerBound) / Self.step + 0.5)
+        coverage.withUnsafeBufferPointer { coverage in
+            for row in 0..<cell {
+                let stamp = coverage.baseAddress! + (size * cell + row) * cell
+                let pixels = corner + row * stride
+                for column in 0..<cell {
+                    pixels[column] = scaled(color, by: stamp[column])
                 }
             }
         }
-        return (dotsContext.makeImage()!, glowContext.makeImage()!)
     }
+}
+
+/// What each dot's place in the view does to it, which holds from frame to frame.
+private struct DotLayout {
+    struct Key: Equatable {
+        let tuning: DotScopeTuning
+        let look: DotScopeLook
+        let leadingInset: Float
+        let trailingInset: Float
+    }
+
+    struct Place {
+        /// In points from the view's leading edge.
+        let leading: Float
+        /// From the middle (0) to the view's top or bottom edge (1).
+        let height: Float
+        /// How much of the dot, the glow on it and the unlit dot's light show here.
+        let shown: Float
+        let glow: Float
+        let rest: Float
+    }
+
+    let key: Key
+    let places: [Place]
+
+    init(key: Key, grid: DotScopeGrid) {
+        self.key = key
+        let (tuning, strip) = (key.tuning, key.look == .strip)
+        let half = SIMD2(tuning.width, tuning.height) * 0.5
+        let rimFade: (Float, Float) = strip ? (1.4, 4.6) : (2.0, 6.2)
+        places = (0..<grid.rows * grid.columns).map { index in
+            // In points from the view's center.
+            let x = (Float(index % grid.columns) - Float(grid.columns - 1) * 0.5) * tuning.spacing
+            let y = (Float(index / grid.columns) - Float(grid.rows - 1) * 0.5) * tuning.spacing
+            let round = half.y - sqrt(max(half.y * half.y - y * y, 0))
+            /// The dots fade out beside the buttons and along the capsule's round ends.
+            func side(inset: Float, distance: Float) -> Float {
+                let fade = smoothstep(inset + round, inset + round + tuning.windowFade, distance)
+                return inset > 0.5 ? fade : mix(1, fade, 0.72)
+            }
+            let window = min(
+                side(inset: key.leadingInset, distance: half.x + x),
+                side(inset: key.trailingInset, distance: half.x - x)
+            )
+            let rim = half.y - length(SIMD2(max(abs(x) - half.x + half.y, 0), y))
+            let edge = smoothstep(1, 8, half.x - abs(x)) * smoothstep(1, 8, half.y - abs(y))
+            return Place(
+                leading: half.x + x,
+                height: abs(y) / half.y,
+                shown: window * smoothstep(rimFade.0, rimFade.1, rim),
+                glow: strip ? window * edge : window,
+                rest: 1 - 0.7 * smoothstep(0.35, 0.95, abs(y) / half.y)
+            )
+        }
+    }
+}
+
+/// How a lit dot's glow falls off over the three dots on every side.
+private let spread: [Float] = (-3...3).flatMap { y in
+    (-3...3).map { x in exp(-Float(x * x + y * y) / (2 * 1.35 * 1.35)) }
 }
 
 /// Each dot's light blurred over the dots within three of it.
@@ -123,21 +217,10 @@ private func spreadLight(_ dots: [SIMD2<Float>], columns: Int, rows: Int) -> [Fl
             lit[(j + 3) * width + i + 3] = power * power
         }
     }
-    let falloff = (-3...3).map { exp(-Float($0 * $0) / (2 * 1.35 * 1.35)) }
     let blurred = vDSP.convolve(
-        lit, rowCount: height, columnCount: width,
-        withKernel: falloff.flatMap { a in falloff.map { a * $0 } }, kernelRowCount: 7, kernelColumnCount: 7
+        lit, rowCount: height, columnCount: width, withKernel: spread, kernelRowCount: 7, kernelColumnCount: 7
     )
     return (0..<rows).flatMap { j in blurred[((j + 3) * width + 3)...].prefix(columns) }
-}
-
-/// A clear BGRA bitmap, premultiplied, its rows packed.
-private func bitmap(width: Int, height: Int) -> CGContext {
-    CGContext(
-        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    )!
 }
 
 private func premultiplied(_ color: SIMD3<Float>, alpha: Float) -> UInt32 {
