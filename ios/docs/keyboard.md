@@ -60,7 +60,7 @@ is focused again, which the guess relies on.
 ## Push to talk
 
 Holding still for 0.35 s on the full keyboard's Hex key
-or the dictation bar's **Dictate** starts dictation at once with a light
+or the dictation bar's **Dictate** or Hex mark starts dictation at once with a light
 haptic (Settings › Keyboard › Haptics), and lifting the finger finishes it as
 **Done** does; a quick tap still starts it and **Done** finishes it. On
 the Hex key, sliding more than 10 pt before the hold fires opens the menu

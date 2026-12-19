@@ -30,7 +30,7 @@ keyboard on, with Parakeet on the Neural Engine in the keyboard's own process
 (`HEXKeyboard/KeyboardParakeet.swift`, below). With Full Access, the web view
 and its page load as the keyboard shows (unless memory is already short), without
 the microphone, so no orange dot shows until you dictate. Capture starts at touch-down
-on the full keyboard's Hex key or the bar's Dictate, so the microphone opens while the
+on the full keyboard's Hex key or the bar's Dictate or Hex mark, so the microphone opens while the
 touch becomes a tap or a hold; sliding to the style menu or a cancelled touch drops it,
 after the orange dot has shown and other audio has paused for a moment. Until the first
 real PCM audio buffer arrives, the keyboard shows a calm starting state

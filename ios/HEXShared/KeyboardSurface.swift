@@ -507,11 +507,11 @@ struct KeyboardSurfaceView: View {
     /// the live scope mounted at rest.
     var defersDotScopeUntilActive = false
 
-    /// Push to talk on the well: the press, on the Hex key's state machine.
+    /// Push to talk on the well and the bar's Hex mark: the press, on the Hex key's state machine.
     @State private var hold = HexKeyGesture()
     @State private var holdTimer: Task<Void, Never>?
     @State private var pressBegan = false
-    /// This press's hold started the dictation, so the Dictate button's tap action skips it.
+    /// This press's hold started the dictation, so the button's tap action skips it.
     @State private var holdTookPress = false
     @GestureState private var isPressingWell = false
     /// That long press's own touch-up, so it doesn't also pick the language.
@@ -595,6 +595,7 @@ struct KeyboardSurfaceView: View {
     private func defaultTopBar(palette p: KeyboardChromePalette) -> some View {
         HStack(spacing: 8) {
             Button {
+                guard !holdTookPress else { return }
                 model.onKeyFeedback?()
                 switch model.route {
                 case .setUp:
@@ -618,6 +619,7 @@ struct KeyboardSurfaceView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(hexMarkLabel)
+            .simultaneousGesture(pushToTalk)
 
             // The mark's tap area reaches past its pill into this group's slot: the
             // outdent keeps the badge and the status where they were.
@@ -1335,8 +1337,9 @@ struct KeyboardSurfaceView: View {
         model.canPushToTalk
     }
 
-    /// Hold still on Dictate for `HexKeyGesture.holdDuration`: dictation starts with a light
-    /// tap, and lifting the finger finishes it as Done does. A quick tap keeps tap to start.
+    /// Hold still on Dictate or the Hex mark for `HexKeyGesture.holdDuration`: dictation starts
+    /// with a light tap, and lifting the finger finishes it as Done does. A quick tap keeps tap
+    /// to start.
     private var pushToTalk: some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($isPressingWell) { _, pressing, _ in pressing = true }
