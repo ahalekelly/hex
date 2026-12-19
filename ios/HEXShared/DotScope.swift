@@ -1248,6 +1248,7 @@ final class DotScopeHostView: UIView {
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false
+        layer.masksToBounds = true
         layer.addSublayer(glowLayer)
         layer.addSublayer(dotsLayer)
 
@@ -1533,10 +1534,11 @@ final class DotScopeHostView: UIView {
             x: ((bounds.width - size.width) / 2 * scale).rounded() / scale,
             y: ((bounds.height - size.height) / 2 * scale).rounded() / scale
         )
-        for (sublayer, image) in [(glowLayer, glow), (dotsLayer, dots)] {
-            sublayer.frame = CGRect(origin: origin, size: size)
-            sublayer.contents = image
-        }
+        dotsLayer.frame = CGRect(origin: origin, size: size)
+        dotsLayer.contents = dots
+        let cell = size.width / CGFloat(glow.width - 2)
+        glowLayer.frame = dotsLayer.frame.insetBy(dx: -cell, dy: -cell)
+        glowLayer.contents = glow
         CATransaction.commit()
     }
 }
