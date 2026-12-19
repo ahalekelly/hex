@@ -427,6 +427,9 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         if (choosing && !id && hasPermissionLabels) id = await chosenMicrophone(label, builtIn);
         if (stale()) return;
         steps.devices = Date.now();
+        try { c = new AudioContext({ sampleRate: 16000 }); } catch (e) { c = new AudioContext(); }
+        const resumed = c.resume();
+        resumed.catch(() => {});
         try {
           s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
         } catch (error) {
@@ -434,10 +437,10 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
           if (!remembered || remembered.id !== id) throw error;
           remembered = null;
           id = await chosenMicrophone(label, builtIn);
-          if (stale()) return;
+          if (stale()) return release(s, c);
           s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio });
         }
-        if (stale()) return release(s);
+        if (stale()) return release(s, c);
         hasPermissionLabels = true;
         steps.getUserMedia = Date.now();
         const openedTrack = s.getAudioTracks()[0];
@@ -445,19 +448,18 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         const alreadyMatches = wanted(label, builtIn, openedLabel);
         if (choosing && !id && !alreadyMatches) {
           id = await chosenMicrophone(label, builtIn);
-          if (stale()) return release(s);
+          if (stale()) return release(s, c);
           if (id && openedTrack && openedTrack.getSettings().deviceId !== id) {
             s.getTracks().forEach((t) => t.stop());
             s = await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: id } } });
-            if (stale()) return release(s);
+            if (stale()) return release(s, c);
           }
         }
         const finalTrack = s.getAudioTracks()[0];
         const finalDeviceId = id || (finalTrack && finalTrack.getSettings().deviceId) || null;
         remembered = choosing && finalDeviceId && finalTrack && wanted(label, builtIn, finalTrack.label) ? { choice, id: finalDeviceId } : null;
         steps.microphone = Date.now();
-        try { c = new AudioContext({ sampleRate: 16000 }); } catch (e) { c = new AudioContext(); }
-        await c.resume();
+        await resumed;
         if (stale()) return release(s, c);
         stream = s;
         ctx = c;
@@ -493,7 +495,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         if (stale()) return release(s, c);
         running = false;
         // What it opened before taking it on; hexStop releases what it took.
-        if (s !== stream) release(s, c);
+        if (c !== ctx) release(s, c);
         post({ type: "error", message: (error && (error.name + ": " + error.message)) || String(error) });
       }
     }
