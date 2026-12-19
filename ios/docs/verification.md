@@ -43,7 +43,8 @@ What the simulator proves and what only a physical iPhone can.
   (getUserMedia, the audio session, the recorder) shows only on an iPhone, in
   the probe log's `first audio` and `warm start` lines. Every build, Release too, also
   writes `first audio` to the system log, with each step's milliseconds from touch-down
-  (`CaptureTimeline`): `sudo log collect --device-udid <UDID> --last 1h --output hex.logarchive`,
+  (`CaptureTimeline`) and where the microphone's ID came from (`saved`, `listed` or `default`),
+  whether WebKit rejected a saved one and whether the microphone was `reopened`: `sudo log collect --device-udid <UDID> --last 1h --output hex.logarchive`,
   then `log show hex.logarchive --predicate 'subsystem == "akelly.hex.mobile.keyboard" AND category == "start"'`.
 - **Smart context autocorrect (Labs):** In the simulator the typing model runs on the CPU
   from a folder (`HEX_TYPING_LM_DIR`, [build and test](build-and-test.md)), and the tests
