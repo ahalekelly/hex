@@ -4734,8 +4734,8 @@ final class AudioSessionSetupTests: XCTestCase {
     }
 
     /// Ryan's car: in CarPlay, Automatic (the default) records from the car's microphone, not
-    /// the iPhone in its cupholder hearing the speakers. AirPods keep the iPhone's microphone
-    /// (music stays at full quality, nothing waits for call audio); Bluetooth takes theirs.
+    /// the iPhone in its cupholder hearing the speakers. With AirPods it records from
+    /// the iPhone's microphone; Bluetooth takes theirs.
     func testEachChoiceRecordsFromItsMicrophoneForTheRoute() {
         let routes: [(String, [Microphone], [MicrophoneChoice: Microphone])] = [
             ("nothing connected", [iPhoneMic], [.automatic: iPhoneMic, .iPhone: iPhoneMic, .bluetooth: iPhoneMic]),
