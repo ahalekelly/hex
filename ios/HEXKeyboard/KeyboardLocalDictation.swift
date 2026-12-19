@@ -362,10 +362,21 @@ final class KeyboardLocalDictation {
         KeyboardProbeLog.shared.write("capture prepared in \(Int(Date().timeIntervalSince(started) * 1000)) ms \(KeyboardProbeLog.memory())")
     }
 
-    private func acquireCaptureForStart(in host: UIView) -> KeyboardWebCapture? {
-        keyboardHiding = false
+    /// Whether a start has a web view to record in: this keyboard's own, the shared one, or room
+    /// for a dedicated one. Those are capped at 1 and need the start headroom, so duplicate VCs
+    /// cannot trigger a 60 MB extension jetsam.
+    private func hasCaptureForStart() -> Bool {
         if capture?.isTornDown == true { capture = nil }
         if Self.sharedCapture?.isTornDown == true { Self.sharedCapture = nil }
+        if let capture, capture !== Self.sharedCapture { return true }
+        if Self.ownership.canAcquire(by: ownerID) { return true }
+        let headroom = os_proc_available_memory()
+        return Self.dedicatedCaptures.isEmpty && (headroom == 0 || headroom >= Self.startHeadroomNeeded)
+    }
+
+    /// Call only when `hasCaptureForStart`.
+    private func acquireCaptureForStart(in host: UIView) -> KeyboardWebCapture {
+        keyboardHiding = false
         if let own = capture, own !== Self.sharedCapture {
             own.attach(to: host)
             return own
@@ -377,13 +388,6 @@ final class KeyboardLocalDictation {
             Self.ownership.beginCapture(by: ownerID)
             capture = shared
             return shared
-        }
-        // Cap secondary dedicated WKWebViews to 1 and enforce start headroom so duplicate VCs
-        // cannot trigger a 60 MB extension jetsam.
-        let headroom = os_proc_available_memory()
-        guard Self.dedicatedCaptures.isEmpty,
-              headroom == 0 || headroom >= Self.startHeadroomNeeded else {
-            return nil
         }
         let dedicated = KeyboardWebCapture(host: host)
         capture = dedicated
@@ -554,7 +558,7 @@ final class KeyboardLocalDictation {
         transcribe(job, url: kept.url, seconds: kept.seconds)
     }
 
-    /// Touch-down on the Hex key or Dictate: capture starts now, unseen, so the microphone
+    /// Touch-down on the Hex key, or the bar's Dictate or Hex mark: capture starts now, unseen, so the microphone
     /// opens while the touch becomes a tap or a hold (`start` keeps it) or a slide or a
     /// cancelled touch (`discard` drops it, with nothing transcribed).
     func arm(in host: UIView, microphone: MicrophoneChoice, pressedAt: TimeInterval) {
@@ -615,6 +619,11 @@ final class KeyboardLocalDictation {
             fail("Allow the microphone in Hex first")
             return nil
         }
+        // Before anything touches other apps' audio.
+        guard hasCaptureForStart() else {
+            fail(UserFacingError.Context.microphone.fallback, detail: "No memory or slot for secondary capture web view")
+            return nil
+        }
         let jobID = UUID().uuidString
         let requestedAt = Date()
         let requestedTime = requestedAt.timeIntervalSince1970
@@ -657,10 +666,7 @@ final class KeyboardLocalDictation {
             timeline: timeline,
             resources: .awaitingAudioSession
         )
-        guard let capture = acquireCaptureForStart(in: host) else {
-            fail(UserFacingError.Context.microphone.fallback, detail: "No memory or slot for secondary capture web view")
-            return nil
-        }
+        let capture = acquireCaptureForStart(in: host)
         KeyboardMemoryTally.count(.dictation)
         setSession(armed ? .armed(.capturing(state)) : .active(state))
         capture.beginStart { [weak self] event in
