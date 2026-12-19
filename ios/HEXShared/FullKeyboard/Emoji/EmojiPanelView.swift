@@ -12,6 +12,7 @@ final class EmojiPanelView: UIView, UICollectionViewDataSource, UICollectionView
         let entries: [Int]
     }
 
+    private let counted = KeyboardMemoryTally.Alive(.emojiPanel)
     var palette = FullKeyboardPalette(isDark: false) {
         didSet {
             guard palette != oldValue else { return }
