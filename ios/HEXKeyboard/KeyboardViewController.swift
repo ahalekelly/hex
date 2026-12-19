@@ -157,6 +157,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // Hides iOS's own dictation button below the keyboard; iOS ignores it set in `init`.
+        hasDictationKey = true
         appearedAt = CACurrentMediaTime()
         reportFullAccess(force: true)
         isRetired = false
