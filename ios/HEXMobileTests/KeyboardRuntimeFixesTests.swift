@@ -96,7 +96,7 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
                 return world.installed
             },
             memory: { world.memory },
-            shared: defaults, local: defaults, requiresNeuralEngine: false,
+            shared: defaults, local: defaults, requiresNeuralEngine: false, build: "7",
             now: { world.now }
         )
         XCTAssertEqual(model.status, .unloaded)
@@ -140,18 +140,18 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         // A keyboard that ended while loading this very model left its note: not tried again
         // for a week.
         world.memory = .init(footprint: 0, available: 0, neural: 0)
-        defaults.set("HexTypingLM.0123.mlmodelc|\(world.now.timeIntervalSince1970 - 60)", forKey: KeyboardNeuralLM.loadingKey)
+        defaults.set("HexTypingLM.0123.mlmodelc|\(world.now.timeIntervalSince1970 - 60)|7", forKey: KeyboardNeuralLM.loadingKey)
         model.warmUp()
         XCTAssertEqual(model.status, .unavailable(.loadInterrupted))
         model.warmUp()
         XCTAssertEqual(model.status, .unavailable(.loadInterrupted), "set aside in this process")
         model.unload()
         XCTAssertEqual(model.status, .unloaded, "the switch turned off and on tries again")
-        defaults.set("HexTypingLM.0123.mlmodelc|\(world.now.timeIntervalSince1970 - 6 * 86_400)", forKey: KeyboardNeuralLM.loadingKey)
+        defaults.set("HexTypingLM.0123.mlmodelc|\(world.now.timeIntervalSince1970 - 6 * 86_400)|7", forKey: KeyboardNeuralLM.loadingKey)
         model.warmUp()
         XCTAssertEqual(model.status, .unavailable(.loadInterrupted), "six days on, still")
         model.unload()
-        defaults.set("HexTypingLM.0123.mlmodelc|\(world.now.timeIntervalSince1970 - 8 * 86_400)", forKey: KeyboardNeuralLM.loadingKey)
+        defaults.set("HexTypingLM.0123.mlmodelc|\(world.now.timeIntervalSince1970 - 8 * 86_400)|7", forKey: KeyboardNeuralLM.loadingKey)
 
         // The files aren't there: the load fails, clears its note, and is not tried again.
         let looked = world.located
@@ -163,6 +163,16 @@ final class KeyboardRuntimeFixesTests: XCTestCase {
         model.yieldForDictation()
         model.resumeAfterDictation()
         XCTAssertEqual(model.status, .unavailable(.loadFailed))
+
+        // The next build's keyboard tries the model this build's set aside.
+        defaults.set("HexTypingLM.0123.mlmodelc|\(world.now.timeIntervalSince1970 - 60)|7", forKey: KeyboardNeuralLM.loadingKey)
+        let updated = KeyboardNeuralLM(
+            execution: .immediate, locate: { world.installed }, memory: { world.memory },
+            shared: defaults, local: defaults, requiresNeuralEngine: false, build: "8", now: { world.now }
+        )
+        updated.warmUp()
+        XCTAssertEqual(updated.status, .unavailable(.loadFailed))
+        XCTAssertNil(defaults.string(forKey: KeyboardNeuralLM.loadingKey))
     }
 
     /// The real model against the scores its exporter wrote beside it (`reference.json`, from
