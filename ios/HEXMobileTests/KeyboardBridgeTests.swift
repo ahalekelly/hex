@@ -379,7 +379,7 @@ final class KeyboardBridgeTests: XCTestCase {
         XCTAssertEqual(KeyboardLaunchRequest(url: request.url), request)
         // A keyboard from before the return-app setting went away may still send `return=`.
         XCTAssertEqual(
-            KeyboardLaunchRequest(url: URL(string: "hex-dictation://keyboard/start?ts=100&return=messages")!),
+            KeyboardLaunchRequest(url: URL(string: "akelly-hex://keyboard/start?ts=100&return=messages")!),
             request
         )
     }
@@ -408,7 +408,7 @@ final class KeyboardBridgeTests: XCTestCase {
 
     func testPasteSettingsLaunchOpensAPageWithoutAHandoff() {
         let request = KeyboardLaunchRequest.pasteSettings
-        XCTAssertEqual(request.url.absoluteString, "hex-dictation://keyboard/paste-settings")
+        XCTAssertEqual(request.url.absoluteString, "akelly-hex://keyboard/paste-settings")
         XCTAssertEqual(KeyboardLaunchRequest(url: request.url), request)
         XCTAssertTrue(request.opensPage)
         XCTAssertNil(request.requestedAt)
@@ -418,7 +418,7 @@ final class KeyboardBridgeTests: XCTestCase {
     /// The Hex key menu's Open Hex: Hex at Home, no session started.
     func testHomeLaunchOpensHexAtHomeWithoutAHandoff() {
         let request = KeyboardLaunchRequest.home
-        XCTAssertEqual(request.url.absoluteString, "hex-dictation://keyboard/home")
+        XCTAssertEqual(request.url.absoluteString, "akelly-hex://keyboard/home")
         XCTAssertEqual(KeyboardLaunchRequest(url: request.url), request)
         XCTAssertTrue(request.opensPage)
         XCTAssertNil(request.requestedAt)
@@ -427,7 +427,7 @@ final class KeyboardBridgeTests: XCTestCase {
 
     func testTranslationSettingsLaunchOpensAPageWithoutAHandoff() {
         let request = KeyboardLaunchRequest.translationSettings
-        XCTAssertEqual(request.url.absoluteString, "hex-dictation://keyboard/translation")
+        XCTAssertEqual(request.url.absoluteString, "akelly-hex://keyboard/translation")
         XCTAssertEqual(KeyboardLaunchRequest(url: request.url), request)
         XCTAssertTrue(request.opensPage)
         XCTAssertFalse(KeyboardLaunchRequest.startSession(requestedAt: nil).opensPage)
@@ -435,7 +435,7 @@ final class KeyboardBridgeTests: XCTestCase {
 
     func testKeyboardSetupLaunchRoundTripsWithoutAHandoff() {
         let request = KeyboardLaunchRequest.setup
-        XCTAssertEqual(request.url.absoluteString, "hex-dictation://keyboard/setup")
+        XCTAssertEqual(request.url.absoluteString, "akelly-hex://keyboard/setup")
         XCTAssertEqual(KeyboardLaunchRequest(url: request.url), request)
         XCTAssertFalse(request.isHandoffExpired(at: 1_000_000))
     }
@@ -620,7 +620,7 @@ final class KeyboardBridgeTests: XCTestCase {
     }
 
     func testKeyboardRecordingLaunchRequiresAJob() {
-        let url = URL(string: "hex-dictation://keyboard/record")!
+        let url = URL(string: "akelly-hex://keyboard/record")!
         XCTAssertNil(KeyboardLaunchRequest(url: url))
     }
 
