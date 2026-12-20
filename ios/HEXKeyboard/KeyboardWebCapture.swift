@@ -483,10 +483,12 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         try {
           s = await open(id);
         } catch (error) {
-          // Any other error (a busy microphone, no permission) isn't about the ID.
-          if (input !== "saved" || !["OverconstrainedError", "NotFoundError"].includes(error.name)) throw error;
-          rejection = error.name;
+          if (input !== "saved") throw error;
+          // Whatever the error, so that an ID WebKit can't open never fails every later start.
           post({ type: "rejected", start: number });
+          // Any other error (a busy microphone, no permission) isn't about the ID.
+          if (!["OverconstrainedError", "NotFoundError"].includes(error.name)) throw error;
+          rejection = error.name;
           id = null;
           input = "default";
           if (hasPermissionLabels) await list();
