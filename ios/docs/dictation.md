@@ -1049,8 +1049,9 @@ app, a warm session and the Action Button each kept 59.8 s.
   (or, if its capture fails, ends) the microphone track. The page reports each
   `mute`, `unmute` and `ended` of its track and each `statechange` of its
   context, with its time, and the keyboard writes every one to the probe log
-  (`page statechange at +4.2 s: context interrupted, track muted`). As soon
-  as the context stops, and every 250 ms, the page resumes it, then opens the
+  (`page statechange at +4.2 s: context interrupted, track muted`). Every
+  250 ms, and at once for one that stops before the first buffer, the page
+  resumes a context that isn't running, then opens the
   microphone again for a track that ended or stayed muted for 3 s (again
   after 1, 2, 4 and then every 8 s), into the same context and capture: the
   same dictation goes on, with its file, live words and Type as I speak, and
