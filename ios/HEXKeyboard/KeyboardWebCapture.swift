@@ -559,10 +559,11 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         post({ type: "error", start: number, message: (error && (error.name + ": " + error.message)) || String(error) });
       }
     }
-    // The processor hands audio over 4,096 samples at a time (85 ms at 48 kHz), so at a stop it
-    // still holds the end of what was said before the tap: the stop waits for that buffer (at
-    // most 250 ms, for a context that went quiet) before it lets the microphone go. A second
-    // stop meanwhile (the keyboard hiding) stops at once.
+    // The processor hands audio over 1,024 samples at a time (64 ms at 16 kHz), or 4,096 (85 ms
+    // at 48 kHz) when the page can't have a 16 kHz context, so at a stop it still holds
+    // the end of what was said before the tap: the stop waits for that buffer (at most 250 ms,
+    // for a context that went quiet) before it lets the microphone go. A second stop meanwhile
+    // (the keyboard hiding) stops at once.
     async function hexStop(number, discardBuffer) {
       generation++;
       const wasRunning = running;
