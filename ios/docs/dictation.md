@@ -1035,14 +1035,12 @@ app, a warm session and the Action Button each kept 59.8 s.
   the dictation bar: a keyboard can't tell the screen locking from leaving
   the app, so it names both. What was said after the lock is not recorded.
 - ✓, a tap on the live words or a push-to-talk release keeps what was said up to
-  the tap. The capture page hands its audio over 4,096 samples (85 ms at 48 kHz)
-  at a time, and its stop used to drop the part-filled buffer, so the recording
-  ended 50–110 ms before the finger lifted (TestFlight build 147 and App Store
-  1.0.4, Live words on or off, simulator); a tap as the last syllable still
-  sounded could lose its end. The stop now waits for that buffer (at most 85 ms,
-  250 ms for a context that went quiet) before it lets the microphone go, so the
-  spinner shows that much later; a start meanwhile waits for it. The keyboard
-  hiding still finishes at once.
+  the tap. The capture page hands its audio over 1,024 samples at a time (64 ms
+  at 16 kHz), or 4,096 (85 ms at 48 kHz) when it can't have a 16 kHz context, so
+  at a tap it still holds the end of the last syllable. The stop waits for that
+  buffer (at most one buffer's length, 250 ms for a context that went quiet)
+  before it lets the microphone go, so the spinner shows that much
+  later; a start meanwhile waits for it. The keyboard hiding still finishes at once.
 - An in-keyboard capture that another sound interrupts waits for it instead
   of ending: a notification, an alarm or a call takes the audio session, and
   WebKit interrupts or suspends the capture page's `AudioContext` and mutes
