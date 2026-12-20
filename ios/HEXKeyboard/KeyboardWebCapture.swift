@@ -408,9 +408,11 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     }
     // iOS gives the audio session to other sounds (a notification, an alarm, a call): WebKit
     // interrupts or suspends the context and mutes the track, may end it, and may leave either
-    // so once the sound is over; the page then sends nothing. Every 250 ms: resume a context
-    // that isn't running, then open the microphone again for a track that ended or stayed muted
-    // 3 s, trying again after 1, 2, 4, then every 8 s. The same dictation carries on.
+    // so once the sound is over; the page then sends nothing. WebKit also interrupts a context
+    // as it connects to the output when it wrongly takes the app to be in the background. Every
+    // 250 ms, and at once when the context stops: resume a context that isn't running, then open
+    // the microphone again for a track that ended or stayed muted 3 s, trying again after 1, 2,
+    // 4, then every 8 s. The same dictation carries on.
     function heal() {
       if (!running || !ctx) return;
       report("check");
@@ -516,7 +518,11 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         constraints = { audio: id ? { ...audio, deviceId: { ideal: id } } : audio };
         mutedAt = Date.now();
         listen(track());
-        c.onstatechange = () => report("statechange");
+        c.onstatechange = () => {
+          report("statechange");
+          // Not once it runs again: a track muted meanwhile needs a moment to unmute by itself.
+          if (c === ctx && c.state !== "running") heal();
+        };
         source = ctx.createMediaStreamSource(stream);
         const bufferFrames = ctx.sampleRate <= 24000 ? 1024 : 4096;
         node = ctx.createScriptProcessor(bufferFrames, 1, 1);
