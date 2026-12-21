@@ -313,6 +313,7 @@ final class KeyboardLocalDictation {
     }
 
     var isActive: Bool { phase.isActive }
+    var isIdle: Bool { phase == .idle }
 
     /// The capture for `jobID` is the one running: armed, starting, or recording.
     private func isCapturing(_ jobID: String) -> Bool { phase.isCapturing(jobID) }
@@ -1037,7 +1038,8 @@ final class KeyboardLocalDictation {
     /// Carries the recording on in the keyboard on screen and the field it's in.
     func resume(in host: UIView) {
         capture?.attach(to: host)
-        session.job?.document = currentDocument()
+        // Before UIKit names the field, the last one stays: held text with no field goes into any.
+        if let document = currentDocument() { session.job?.document = document }
         KeyboardProbeLog.shared.writeStart("keyboard back: the same recording goes on in it \(KeyboardProbeLog.memory())")
     }
 

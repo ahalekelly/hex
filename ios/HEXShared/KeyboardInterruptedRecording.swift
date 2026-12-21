@@ -2,10 +2,11 @@ import Foundation
 
 /// An in-keyboard recording the keyboard closed during, and stopped for: the screen locked,
 /// another app came forward, or no keyboard came back for it
-/// (`KeyboardLocalDictation.unattendedLimit`). It keeps what was said. Its file stays in the keyboard's temporary folder under this
-/// record until its text is held for the next keyboard (`KeyboardHeldDictation`): iOS freezes a
-/// keyboard seconds after the screen locks and may end it before it has transcribed, and the
-/// next keyboard then transcribes the recording instead (`KeyboardLocalDictation`).
+/// (`KeyboardLocalDictation.unattendedLimit`). It keeps what was said. Its file stays in the
+/// keyboard's temporary folder under this record until its text is held for the next keyboard
+/// (`KeyboardHeldDictation`): iOS freezes a keyboard seconds after the screen locks and may end
+/// it before it has transcribed, and the next keyboard then transcribes the recording instead
+/// (`KeyboardLocalDictation`).
 nonisolated struct KeyboardInterruptedRecording: Codable, Equatable, Sendable {
     let jobID: String
     /// The recording's file name in the keyboard's temporary folder.

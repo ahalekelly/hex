@@ -1020,7 +1020,7 @@ final class KeyboardViewController: UIInputViewController {
         defer { isSyncingFromBridge = false }
         let now = Date().timeIntervalSince1970
         reportFullAccess(force: false)
-        if isShown, let unattended = KeyboardLocalDictation.takeUnattended() {
+        if isShown, localDictation.isIdle, let unattended = KeyboardLocalDictation.takeUnattended() {
             KeyboardNeuralLM.shared.yieldForDictation()
             localDictation = unattended
             connectLocalDictation()
