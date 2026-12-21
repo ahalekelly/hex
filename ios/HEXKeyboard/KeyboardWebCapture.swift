@@ -227,6 +227,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     /// neither, exactly as before.
     func start(microphone: String?, builtInFallback: Bool, voiceIsolation: Bool) {
         capturing = true
+        setMutesWhileHidden(HiddenRecordingTest.mode == .plain)
         self.microphone = microphone
         self.builtInFallback = builtInFallback
         self.voiceIsolation = voiceIsolation
@@ -241,6 +242,25 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "null"
         }
         webView.evaluateJavaScript("hexStart(\(startID), \(literal(microphone)), \(builtInFallback), \(voiceIsolation), \(literal(savedID)))")
+    }
+
+    var isInWindow: Bool { webView.window != nil }
+
+    /// Whether WebKit mutes the microphone while the page is hidden (a private setting).
+    func setMutesWhileHidden(_ mutes: Bool) {
+        let preferences = webView.configuration.preferences
+        guard preferences.responds(to: NSSelectorFromString("_setInterruptAudioOnPageVisibilityChangeEnabled:")) else {
+            HiddenRecordingTest.log("WebKit has no setting for muting a hidden page")
+            return
+        }
+        preferences.setValue(mutes, forKey: "interruptAudioOnPageVisibilityChangeEnabled")
+    }
+
+    func describePage(_ completion: @escaping (String) -> Void) {
+        let script = "`hidden ${document.hidden}, context ${ctx && ctx.state}, muted ${track() && track().muted}, track ${track() && track().readyState}`"
+        webView.evaluateJavaScript(script) { result, error in
+            completion(result as? String ?? error.map { "no answer: \($0.localizedDescription)" } ?? "no answer")
+        }
     }
 
     func attach(to host: UIView) {

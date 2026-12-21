@@ -810,6 +810,7 @@ final class KeyboardLocalDictation {
             var stopAfterFirstChunk = false
             _ = mutateCapturing(jobID: jobID) { state in
                 state.watch.heardAudio(at: now)
+                if let hidden = HiddenRecordingTest.current, hidden.dictation === self { hidden.heard(peak: peak, capturedAt: capturedAt) }
                 state.loudness = peak > 0 ? max(-62, 20 * log10(peak)) : -62
                 if let line = state.timeline.noteBuffer(peak: peak, capturedAt: capturedAt, receivedAt: now) {
                     log.writeStart("\(line) \(KeyboardProbeLog.memory())")
@@ -981,12 +982,32 @@ final class KeyboardLocalDictation {
         return restartedAt
     }
 
+    /// This keyboard is back on screen while its recording went on off screen: the same dictation
+    /// carries on. A recording another keyboard left going finishes, and its text comes here.
+    func keyboardWillShow(in host: UIView) {
+        guard let hidden = HiddenRecordingTest.current else { return }
+        if hidden.dictation === self {
+            hidden.end("same keyboard back")
+            capture?.attach(to: host)
+        } else {
+            hidden.end("another keyboard up").finishHiddenRecording()
+        }
+    }
+
+    func finishHiddenRecording() {
+        keyboardWillHide()
+    }
+
     /// The keyboard is going away mid-dictation (dismissed, or another app came forward).
     /// A touch still deciding is dropped; a recording stops and keeps what was said, without
     /// waiting for the page (WebKit may not answer once the keyboard is gone); and the job's
     /// text is held for the next keyboard instead of being lost with this one.
-    func keyboardWillHide() {
+    func keyboardWillHide(goesOn: Bool = false) {
         endWarmDucking()
+        if goesOn, let capture, case .active(let state) = session, state.resources.isStreaming {
+            HiddenRecordingTest.begin(self, capture: capture)
+            return
+        }
         keyboardHiding = true
         switch session {
         case .armed:
@@ -1172,6 +1193,7 @@ final class KeyboardLocalDictation {
             )
             return
         }
+        HiddenRecordingTest.log("recording ended: \(String(format: "%.1f", Double(frames) / file.outputSampleRate)) s of audio over \(String(format: "%.1f", seconds)) s")
         KeyboardProbeLog.shared.write("stopped after \(String(format: "%.1f", seconds)) s, frames=\(frames) \(KeyboardProbeLog.memory())")
         #if targetEnvironment(simulator)
         Self.keepForSimulator(file.url)
