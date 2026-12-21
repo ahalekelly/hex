@@ -1,20 +1,16 @@
 import Foundation
 
-/// An in-keyboard recording the keyboard closed during, and stopped for: the screen locked,
-/// another app came forward, or no keyboard came back for it
-/// (`KeyboardLocalDictation.unattendedLimit`). It keeps what was said. Its file stays in the
-/// keyboard's temporary folder under this record until its text is held for the next keyboard
-/// (`KeyboardHeldDictation`): iOS freezes a keyboard seconds after the screen locks and may end
-/// it before it has transcribed, and the next keyboard then transcribes the recording instead
-/// (`KeyboardLocalDictation`).
+/// The in-keyboard recording under way or being transcribed, noted from its first audio until its
+/// text is in or held for the next keyboard (`KeyboardHeldDictation`). iOS may end a keyboard at
+/// any point, soonest once it is off screen; the next one then finds this record and transcribes
+/// the file it names, in the keyboard's temporary folder (`KeyboardLocalDictation`).
 nonisolated struct KeyboardInterruptedRecording: Codable, Equatable, Sendable {
     let jobID: String
     /// The recording's file name in the keyboard's temporary folder.
     let fileName: String
     let document: UUID?
-    /// The recording's length.
-    let seconds: TimeInterval
-    /// Whether the keyboard closed while it recorded, rather than while its text was worked out.
+    /// Whether the keyboard closed or ended while it recorded, rather than while its text was
+    /// worked out.
     let cutShort: Bool
     let at: TimeInterval
 
@@ -47,6 +43,12 @@ nonisolated struct KeyboardInterruptedRecording: Codable, Equatable, Sendable {
     static func clear(jobID: String, defaults: UserDefaults? = KeyboardBridge.sharedDefaults) {
         guard let record = load(defaults: defaults), record.jobID == jobID else { return }
         try? FileManager.default.removeItem(at: record.url)
+        forget(jobID: jobID, defaults: defaults)
+    }
+
+    /// Forgets `jobID`'s recording, whose file `KeyboardKeptRecording` now has.
+    static func forget(jobID: String, defaults: UserDefaults? = KeyboardBridge.sharedDefaults) {
+        guard load(defaults: defaults)?.jobID == jobID else { return }
         defaults?.removeObject(forKey: key)
     }
 
