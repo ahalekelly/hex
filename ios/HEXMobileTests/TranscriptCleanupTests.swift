@@ -1404,6 +1404,7 @@ final class SpokenCleanupRulesTests: XCTestCase {
         }
         XCTAssertFalse(polished("Tape, etc. and glue.").contains("etc,"))
         XCTAssertFalse(polished("A U.S. or an E.U. plug.").contains("S,"))
+        XCTAssertFalse(polished("Takes 5 min. or less.").contains("min,"))
         let verbatim = "Half the wire. and I placed it."
         XCTAssertEqual(TranscriptFormatter.format(verbatim, style: .verbatim), verbatim)
     }
