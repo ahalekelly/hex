@@ -230,7 +230,7 @@ final class KeyboardBridgeTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let field = UUID()
         let record = KeyboardInterruptedRecording(
-            jobID: "a", fileName: "keyboard-\(UUID().uuidString).wav", document: field, seconds: 44.6, cutShort: true, at: 1_000
+            jobID: "a", fileName: "keyboard-\(UUID().uuidString).wav", document: field, cutShort: true, at: 1_000
         )
         try Data([1, 2, 3]).write(to: record.url)
 
@@ -262,8 +262,8 @@ final class KeyboardBridgeTests: XCTestCase {
         model.configureFixture(snapshot: .offline, now: 1_000)
         model.offeredDictation = "Meet at ten."
         model.showStoppedNote(44.6)
-        XCTAssertEqual(model.stoppedNote?.detail, "The screen locked or you left the app")
-        XCTAssertEqual(model.statusSlot, .message("Stopped at 0:44. The screen locked or you left the app", isFailure: false))
+        XCTAssertEqual(model.stoppedNote?.detail, "The keyboard was closed")
+        XCTAssertEqual(model.statusSlot, .message("Stopped at 0:44. The keyboard was closed", isFailure: false))
         model.offeredDictation = nil
         XCTAssertNil(model.stoppedNote, "pasted: the note goes with it")
         model.offeredDictation = "Meet at ten."

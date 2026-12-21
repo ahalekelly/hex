@@ -653,6 +653,15 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
         }
     }
 
+    /// Fills in the header of a file whose keyboard ended before `finish`, and returns its length.
+    static func finishLeft(at url: URL) throws -> TimeInterval {
+        let file = try FileHandle(forUpdating: url)
+        defer { try? file.close() }
+        let dataBytes = max(0, Int64(try file.seekToEnd()) - Int64(wavHeaderBytes)) & ~1
+        try writeWAVHeader(fd: file.fileDescriptor, sampleRate: UInt32(targetSampleRate), dataBytes: UInt32(dataBytes), atOffset: 0)
+        return Double(dataBytes / 2) / targetSampleRate
+    }
+
     @discardableResult
     func close() -> AVAudioFramePosition {
         (try? finish()) ?? Self.writerQueue.sync { frames }

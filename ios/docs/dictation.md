@@ -1012,28 +1012,36 @@ app, a warm session and the Action Button each kept 59.8 s.
   after Hex wrote it (`KeyboardSnapshot.messageAt`), not for as long as it
   stays in the App Group; meanwhile both keyboards dictate in the keyboard, and
   after it a warm session's next start is Hex's Try again.
-- An in-keyboard dictation the keyboard is dismissed from (the screen locks,
+- An in-keyboard recording goes on when its keyboard closes with the app still
+  in front, as scrolling up closes it (`KeyboardLocalDictation.leaveUnattended`),
+  and the next Hex keyboard, in whichever field, shows it and carries it on
+  as one dictation. Unclaimed for 5 minutes, or interrupted for 3 s by another
+  app's audio, it finishes as below: taking the audio back would cut that
+  app off. WebKit mutes
+  a page that leaves the screen, so this turns off a private preference
+  (`KeyboardWebCapture.recordsWhileHidden`); without it, the recording
+  finishes as the keyboard closes.
+- An in-keyboard recording whose app leaves the screen (the screen locks,
   or another app comes forward) stops its capture at once, keeps what was
   said, and finishes without the keyboard; its text is held in the App Group
   (`keyboard.heldDictation`), goes into the same field if the keyboard
   comes back there within 30 s, and is offered as Paste dictation
   anywhere else or later. A capture that goes quiet for 6 s finishes with
   what it heard, and a transcription stuck for 2 minutes is given up.
-- iOS freezes a keyboard seconds after the screen locks (11 s in the
-  simulator) and may end it before it has transcribed: the text then never
-  came, and the recording stayed in the keyboard's temporary folder, unheard
-  (simulator, the keyboard's process ended 20 s after the lock). Now the
-  recording of a dictation the keyboard closed during stays on disk, recorded
-  in the App Group (`keyboard.interruptedRecording`, `KeyboardInterruptedRecording`,
-  one at a time), until its text is held; the next keyboard that finds one
-  no process is transcribing transcribes it and holds its text as the first
-  would have, for up to 24 hours, after which it is deleted unheard. A
-  transcription the keyboard gave up on while it was away stays for the
-  next keyboard too. Paste dictation for a dictation cut short says for 8 s
-  where it stopped and why, "Stopped at 0:45" over "The screen locked or you
-  left the app" (the full keyboard's strip, with Paste), or on one line in
-  the dictation bar: a keyboard can't tell the screen locking from leaving
-  the app, so it names both. What was said after the lock is not recorded.
+- iOS freezes a keyboard seconds after the screen locks (11 s in the simulator)
+  and may end it at any point, most likely off screen. The audio goes to a file
+  in the keyboard's temporary folder as it is spoken, noted in the App Group
+  from the first audio (`keyboard.interruptedRecording`,
+  `KeyboardInterruptedRecording`, one at a time) until its text is in or held.
+  The next keyboard that finds a note no process is recording or transcribing
+  completes the file's header (`KeyboardPCMFile.finishLeft`), transcribes it
+  and holds its text, for up to 24 hours and three tries,
+  after which it is deleted unheard; one the provider can't take now is kept
+  for Retry.
+  Paste dictation for a dictation cut short says for 8 s where it stopped and
+  why, "Stopped at 0:45" over "The keyboard was closed" (the full keyboard's
+  strip, with Paste), or on one line in the dictation bar. What was said after
+  the lock is not recorded.
 - ✓, a tap on the live words or a push-to-talk release keeps what was said up to
   the tap. The capture page hands its audio over 1,024 samples at a time (64 ms
   at 16 kHz), or 4,096 (85 ms at 48 kHz) when it can't have a 16 kHz context, so

@@ -5597,12 +5597,12 @@
         }
       }
     },
-    "The screen locked or you left the app" : {
+    "The keyboard was closed" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "屏幕已锁定，或你离开了该应用"
+            "value" : "键盘已关闭"
           }
         }
       }
