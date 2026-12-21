@@ -1,8 +1,8 @@
 import Foundation
 
-/// An in-keyboard recording the keyboard closed during: the screen locked, or another app came
-/// forward. A keyboard extension can't record or run in the background, so the recording stops
-/// there and keeps what was said. Its file stays in the keyboard's temporary folder under this
+/// An in-keyboard recording the keyboard closed during, and stopped for: the screen locked,
+/// another app came forward, or no keyboard came back for it
+/// (`KeyboardLocalDictation.unattendedLimit`). It keeps what was said. Its file stays in the keyboard's temporary folder under this
 /// record until its text is held for the next keyboard (`KeyboardHeldDictation`): iOS freezes a
 /// keyboard seconds after the screen locks and may end it before it has transcribed, and the
 /// next keyboard then transcribes the recording instead (`KeyboardLocalDictation`).
@@ -50,14 +50,13 @@ nonisolated struct KeyboardInterruptedRecording: Codable, Equatable, Sendable {
     }
 
     /// What the keyboard says for a few seconds beside a dictation it offers that the keyboard
-    /// closing cut short: where it stopped, and why. A keyboard can't tell the screen locking
-    /// from another app coming forward, so it names both.
+    /// closing cut short: where it stopped, and why.
     static func note(stoppedAfter seconds: TimeInterval) -> (title: String, detail: String) {
         let whole = max(0, Int(seconds))
         let point = String(format: "%d:%02d", whole / 60, whole % 60)
         return (
             String(localized: "Stopped at \(point)"),
-            String(localized: "The screen locked or you left the app")
+            String(localized: "The keyboard was closed")
         )
     }
 }

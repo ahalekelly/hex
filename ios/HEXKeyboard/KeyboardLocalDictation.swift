@@ -15,7 +15,7 @@ final class KeyboardLocalDictation {
     /// keyboard, `KeyboardHeldDictation`) and the field it was started in.
     private final class Job {
         let id: String
-        let document: UUID?
+        var document: UUID?
         var preferences: DictationPipeline.Preferences
         var interrupted = false
         /// A retried kept recording's first failure (`KeyboardKeptRecording.at`).
@@ -979,6 +979,66 @@ final class KeyboardLocalDictation {
         let restartedAt = Date().timeIntervalSince1970
         KeyboardProbeLog.shared.write("sent after \(String(format: "%.1f", restartedAt - startedAt)) s, frames=\(frames): a new dictation from the next chunk \(KeyboardProbeLog.memory())")
         return restartedAt
+    }
+
+    /// The recording whose keyboard closed over an app still in front, as scrolling does. It goes
+    /// on until the next keyboard takes it (`takeUnattended`) or `unattendedLimit` passes.
+    private static var unattended: KeyboardLocalDictation?
+    private static var unattendedTimer: Timer?
+    static let unattendedLimit: TimeInterval = 120
+    private static var hostLeftAt: TimeInterval = 0
+
+    /// Leaves this recording going without its keyboard, which needs a new `KeyboardLocalDictation`
+    /// then; false when it has to finish instead (`keyboardWillHide`). iOS freezes a keyboard
+    /// soon after its app leaves the screen, so a recording can't outlast that.
+    func leaveUnattended() -> Bool {
+        let now = Date().timeIntervalSince1970
+        guard KeyboardWebCapture.recordsWhileHidden, Self.unattended == nil, now - Self.hostLeftAt > 1,
+              case .active(let state) = session, state.resources.isStreaming else { return false }
+        endWarmDucking()
+        releaseSend(sent: false)
+        Self.unattended = self
+        KeyboardProbeLog.shared.writeStart("keyboard hidden while recording: recording on without it \(KeyboardProbeLog.memory())")
+        let timer = Timer(timeInterval: 1, repeats: true) { _ in
+            MainActor.assumeIsolated { Self.checkUnattended(since: now) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        Self.unattendedTimer = timer
+        return true
+    }
+
+    private static func checkUnattended(since leftAt: TimeInterval) {
+        let now = Date().timeIntervalSince1970
+        if case .active(let state) = unattended?.session, state.resources.isStreaming,
+           !state.watch.isStalled(now: now), now - leftAt < unattendedLimit { return }
+        finishUnattended(reason: "over or unclaimed after \(Int(now - leftAt)) s")
+    }
+
+    private static func finishUnattended(reason: String) {
+        guard let dictation = takeUnattended() else { return }
+        KeyboardProbeLog.shared.writeStart("recording without a keyboard finishes: \(reason)")
+        dictation.keyboardWillHide()
+    }
+
+    /// The app the keyboard is in left the screen, or the screen locked.
+    static func hostLeft() {
+        hostLeftAt = Date().timeIntervalSince1970
+        finishUnattended(reason: "the app left the screen")
+    }
+
+    /// The recording left going, for the keyboard now on screen to `resume`.
+    static func takeUnattended() -> KeyboardLocalDictation? {
+        unattendedTimer?.invalidate()
+        unattendedTimer = nil
+        defer { unattended = nil }
+        return unattended
+    }
+
+    /// Carries the recording on in the keyboard on screen and the field it's in.
+    func resume(in host: UIView) {
+        capture?.attach(to: host)
+        session.job?.document = currentDocument()
+        KeyboardProbeLog.shared.writeStart("keyboard back: the same recording goes on in it \(KeyboardProbeLog.memory())")
     }
 
     /// The keyboard is going away mid-dictation (dismissed, or another app came forward).

@@ -188,10 +188,18 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     private(set) var loadedAt: TimeInterval?
     private(set) var scriptAt: TimeInterval?
 
+    /// WebKit mutes the microphone of a page that leaves the screen unless this private
+    /// preference is off. Its public switch, an `audio` background mode, isn't open to extensions.
+    static let recordsWhileHidden = WKPreferences()
+        .responds(to: NSSelectorFromString("_setInterruptAudioOnPageVisibilityChangeEnabled:"))
+
     init(host: UIView) {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
+        if Self.recordsWhileHidden {
+            configuration.preferences.setValue(false, forKey: "interruptAudioOnPageVisibilityChangeEnabled")
+        }
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2), configuration: configuration)
         super.init()
         configuration.userContentController.add(WeakMessageHandler(self), name: "hex")
