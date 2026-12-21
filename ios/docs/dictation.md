@@ -1012,7 +1012,14 @@ app, a warm session and the Action Button each kept 59.8 s.
   after Hex wrote it (`KeyboardSnapshot.messageAt`), not for as long as it
   stays in the App Group; meanwhile both keyboards dictate in the keyboard, and
   after it a warm session's next start is Hex's Try again.
-- An in-keyboard dictation the keyboard is dismissed from (the screen locks,
+- An in-keyboard recording goes on when its keyboard closes with the app still
+  in front, as scrolling up closes it (`KeyboardLocalDictation.leaveUnattended`),
+  and the next Hex keyboard, in whichever field, shows it and carries it on
+  as one dictation. Unclaimed for 2 minutes, it finishes as below. WebKit mutes
+  a page that leaves the screen, so this turns off a private preference
+  (`KeyboardWebCapture.recordsWhileHidden`); without it, the recording
+  finishes as the keyboard closes.
+- An in-keyboard recording whose app leaves the screen (the screen locks,
   or another app comes forward) stops its capture at once, keeps what was
   said, and finishes without the keyboard; its text is held in the App Group
   (`keyboard.heldDictation`), goes into the same field if the keyboard
@@ -1030,10 +1037,9 @@ app, a warm session and the Action Button each kept 59.8 s.
   would have, for up to 24 hours, after which it is deleted unheard. A
   transcription the keyboard gave up on while it was away stays for the
   next keyboard too. Paste dictation for a dictation cut short says for 8 s
-  where it stopped and why, "Stopped at 0:45" over "The screen locked or you
-  left the app" (the full keyboard's strip, with Paste), or on one line in
-  the dictation bar: a keyboard can't tell the screen locking from leaving
-  the app, so it names both. What was said after the lock is not recorded.
+  where it stopped and why, "Stopped at 0:45" over "The keyboard was closed"
+  (the full keyboard's strip, with Paste), or on one line in the dictation
+  bar. What was said after the lock is not recorded.
 - ✓, a tap on the live words or a push-to-talk release keeps what was said up to
   the tap. The capture page hands its audio over 1,024 samples at a time (64 ms
   at 16 kHz), or 4,096 (85 ms at 48 kHz) when it can't have a 16 kHz context, so
