@@ -1016,8 +1016,8 @@ app, a warm session and the Action Button each kept 59.8 s.
   in front, as scrolling up closes it (`KeyboardLocalDictation.leaveUnattended`),
   and the next Hex keyboard, in whichever field, shows it and carries it on
   as one dictation. Unclaimed for 5 minutes, or interrupted for 3 s by another
-  app's audio, it finishes as below: opening the microphone again would cut that
-  audio off. WebKit mutes
+  app's audio, it finishes as below: taking the audio back would cut that
+  app off. WebKit mutes
   a page that leaves the screen, so this turns off a private preference
   (`KeyboardWebCapture.recordsWhileHidden`); without it, the recording
   finishes as the keyboard closes.
