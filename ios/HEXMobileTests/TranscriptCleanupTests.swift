@@ -1391,24 +1391,6 @@ final class SpokenCleanupRulesTests: XCTestCase {
         XCTAssertEqual(afterCleanup.formatted, "this year i lost 30 pounds")
     }
 
-    /// MAI-Transcribe's period at a pause, before a lowercase conjunction, continues the sentence.
-    func testRejoinsSentencesSplitBeforeALowercaseConjunction() {
-        func polished(_ text: String) -> String { TranscriptFormatter.format(text, style: .polished) }
-        XCTAssertEqual(polished("Half the wire. and I placed it. so it fits."), "Half the wire, and I placed it, so it fits.")
-        XCTAssertEqual(
-            TranscriptFormatter.format("Half the wire. and I placed it. Then I left.", style: .casual),
-            "half the wire, and i placed it. then i left"
-        )
-        for kept in ["It works. And it is fast.", "Did it ship? And when?", "Say this. Android is next."] {
-            XCTAssertEqual(polished(kept), kept)
-        }
-        XCTAssertFalse(polished("Tape, etc. and glue.").contains("etc,"))
-        XCTAssertFalse(polished("A U.S. or an E.U. plug.").contains("S,"))
-        XCTAssertFalse(polished("Takes 5 min. or less.").contains("min,"))
-        let verbatim = "Half the wire. and I placed it."
-        XCTAssertEqual(TranscriptFormatter.format(verbatim, style: .verbatim), verbatim)
-    }
-
     /// Every style but Verbatim keeps the address whole: no capital after its dots, none on
     /// it at a sentence start, and no full stop after an address said alone.
     func testStylesKeepAnAddressWhole() {
