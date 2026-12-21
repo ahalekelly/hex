@@ -75,7 +75,8 @@ nonisolated enum TranscriptFormatter {
         let english = SpeechLanguagePicker.isEnglish(language)
         let unspaced = writesWithoutSpaces(language)
         func cleaned() -> String {
-            let stripped = stripStandaloneFillers(in: trimmed, fillers: fillers)
+            let whole = english ? rejoiningSplitSentences(in: trimmed) : trimmed
+            let stripped = stripStandaloneFillers(in: whole, fillers: fillers)
             return spoken(unspaced ? closingUnspacedGaps(in: stripped) : stripped, lists, punctuation, language)
         }
 
@@ -295,6 +296,15 @@ nonisolated enum TranscriptFormatter {
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         let stripped = regex.stringByReplacingMatches(in: text, range: range, withTemplate: " ")
         return collapseHorizontalSpaces(in: stripped)
+    }
+
+    /// MAI-Transcribe ends a sentence at a long pause, but a lowercase "and", "but", "so" or
+    /// "or" after the period continues it: "the wire. and I placed" -> "the wire, and I placed".
+    /// An abbreviation's or an initialism's period ("etc. and", "U.S. or") stays.
+    private static func rejoiningSplitSentences(in text: String) -> String {
+        let kept = abbreviations.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        let pattern = #"(?<![.\s])(?<!\b(?i:"# + kept + #"))(?<!\b\p{L}\.\p{L})\. (?=(?:and|but|so|or)\b)"#
+        return text.replacingOccurrences(of: pattern, with: ", ", options: .regularExpression)
     }
 
     private static func polishSentences(_ text: String, english: Bool, unspaced: Bool) -> String {
