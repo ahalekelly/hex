@@ -1015,7 +1015,7 @@ app, a warm session and the Action Button each kept 59.8 s.
 - An in-keyboard recording goes on when its keyboard closes with the app still
   in front, as scrolling up closes it (`KeyboardLocalDictation.leaveUnattended`),
   and the next Hex keyboard, in whichever field, shows it and carries it on
-  as one dictation. Unclaimed for 2 minutes, it finishes as below. WebKit mutes
+  as one dictation. Unclaimed for 5 minutes, it finishes as below. WebKit mutes
   a page that leaves the screen, so this turns off a private preference
   (`KeyboardWebCapture.recordsWhileHidden`); without it, the recording
   finishes as the keyboard closes.

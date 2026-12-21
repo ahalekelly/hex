@@ -986,7 +986,7 @@ final class KeyboardLocalDictation {
     /// on until the next keyboard takes it (`takeUnattended`) or `unattendedLimit` passes.
     private static var unattended: KeyboardLocalDictation?
     private static var unattendedTimer: Timer?
-    static let unattendedLimit: TimeInterval = 120
+    static let unattendedLimit: TimeInterval = 5 * 60
     private static var hostLeftAt: TimeInterval = 0
 
     /// Leaves this recording going without its keyboard, which needs a new `KeyboardLocalDictation`
