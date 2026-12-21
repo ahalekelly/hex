@@ -5,6 +5,7 @@ import SwiftUI
 struct CloudTranscriptionCard: View {
     @State private var provider = CloudTranscriptionSettings().provider
     @State private var model = CloudTranscriptionSettings().openRouterModel
+    @State private var censorsSwears = CloudTranscriptionSettings().censorsSwears
     @State private var models: [OpenRouterTranscription.Model] = []
     @State private var modelsError: String?
 
@@ -37,6 +38,13 @@ struct CloudTranscriptionCard: View {
                     title: String(localized: "Paid key (S0)"),
                     detail: String(localized: "Azure Speech in West US 2.")
                 )
+                SettingsDivider()
+                SettingsToggleRow(
+                    title: String(localized: "Censor swears"),
+                    detail: String(localized: "Writes them as ****"),
+                    isOn: $censorsSwears
+                )
+                .onChange(of: censorsSwears) { CloudTranscriptionSettings().censorsSwears = censorsSwears }
             case .openRouter:
                 CloudKeyRow(slot: .openRouter, title: String(localized: "OpenRouter key"), detail: nil)
                 SettingsDivider()

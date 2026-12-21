@@ -123,7 +123,9 @@ nonisolated enum CloudTranscription {
         try (RecordingUploads.take(for: audio) ?? OggOpusEncoder.encode(audio)).write(to: upload)
         let (text, heard) = switch provider {
         case .mai:
-            try await MAITranscription.transcribe(upload, keys: keys, phrases: hints, verbatim: verbatim)
+            try await MAITranscription.transcribe(
+                upload, keys: keys, phrases: hints, verbatim: verbatim, censorsSwears: settings.censorsSwears
+            )
         case .openRouter:
             try await OpenRouterTranscription.transcribe(
                 upload, key: keys[0].key, model: settings.openRouterModel, language: OpenRouterTranscription.chosenLanguage()
@@ -198,11 +200,14 @@ nonisolated enum MAITranscription {
     static let endpoint = URL(string: "https://westus2.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15")!
     static let maxPhrases = 100
 
-    static func transcribe(_ upload: URL, keys: [(slot: CloudKey, key: String)], phrases: [String], verbatim: Bool) async throws -> (String, String?) {
+    static func transcribe(
+        _ upload: URL, keys: [(slot: CloudKey, key: String)], phrases: [String], verbatim: Bool, censorsSwears: Bool
+    ) async throws -> (String, String?) {
         let boundary = "hex-\(UUID().uuidString)"
         let body = CloudTranscription.temporaryFile("multipart")
         defer { try? FileManager.default.removeItem(at: body) }
-        try writeBody(to: body, upload: upload, boundary: boundary, definition: definition(phrases: phrases, verbatim: verbatim))
+        let definition = definition(phrases: phrases, verbatim: verbatim, censorsSwears: censorsSwears)
+        try writeBody(to: body, upload: upload, boundary: boundary, definition: definition)
         let (slot, data, response) = try await sendTryingKeys(keys) { key in
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
@@ -256,13 +261,14 @@ nonisolated enum MAITranscription {
     }
 
     /// `clean` drops fillers and false starts, as dictation wants; Verbatim keeps them.
-    static func definition(phrases: [String], verbatim: Bool) -> String {
+    static func definition(phrases: [String], verbatim: Bool, censorsSwears: Bool) -> String {
         var definition: [String: Any] = [
             "enhancedMode": [
                 "enabled": true,
                 "model": "MAI-Transcribe-2.5",
                 "modelOptions": ["transcribeStyle": verbatim ? "verbatim" : "clean"],
             ],
+            "profanityFilterMode": censorsSwears ? "Masked" : "None",
         ]
         let phrases = Array(phrases.prefix(maxPhrases))
         if !phrases.isEmpty { definition["phraseList"] = ["phrases": phrases] }
