@@ -24,6 +24,7 @@ nonisolated struct CloudTranscriptionSettings {
     static let defaultOpenRouterModel = "qwen/qwen3-asr-1.7b"
     private static let providerKey = "cloud.provider"
     private static let modelKey = "cloud.openRouterModel"
+    private static let censorsSwearsKey = "cloud.censorsSwears"
     private let defaults = KeyboardBridge.sharedDefaults
 
     var provider: CloudProvider {
@@ -37,6 +38,12 @@ nonisolated struct CloudTranscriptionSettings {
     var openRouterModel: String {
         get { defaults?.string(forKey: Self.modelKey) ?? Self.defaultOpenRouterModel }
         nonmutating set { defaults?.set(newValue, forKey: Self.modelKey) }
+    }
+
+    /// Whether MAI-Transcribe writes swears as asterisks. OpenRouter has no such option.
+    var censorsSwears: Bool {
+        get { defaults?.bool(forKey: Self.censorsSwearsKey) ?? false }
+        nonmutating set { defaults?.set(newValue, forKey: Self.censorsSwearsKey) }
     }
 
     /// The picked provider's keys in the order they are tried: MAI's free key, then its paid key.
