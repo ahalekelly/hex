@@ -13,7 +13,11 @@ nonisolated struct KeyboardInterruptedRecording: Codable, Equatable, Sendable {
     /// worked out.
     let cutShort: Bool
     let at: TimeInterval
+    /// How many keyboards have started transcribing it after the one that recorded it.
+    var recoveries = 0
 
+    /// Transcribing it may be what ends the keyboard, which would then never stay open.
+    static let maximumRecoveries = 3
     /// How long a later keyboard still transcribes a recording an earlier one left; after
     /// that it is deleted unheard.
     static let keptFor: TimeInterval = 24 * 60 * 60

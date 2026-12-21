@@ -1121,22 +1121,25 @@ final class KeyboardLocalDictation {
     /// its text, as that keyboard would have.
     private func recoverLeftRecording(now: TimeInterval) {
         guard #available(iOS 26.0, *), Self.activeAudioHolders.isEmpty,
-              let record = KeyboardInterruptedRecording.load(),
+              var record = KeyboardInterruptedRecording.load(),
               !Self.transcribingJobs.contains(record.jobID) else { return }
-        guard !record.isExpired(at: now), let seconds = try? KeyboardPCMFile.finishLeft(at: record.url),
+        guard !record.isExpired(at: now), record.recoveries < KeyboardInterruptedRecording.maximumRecoveries,
+              let seconds = try? KeyboardPCMFile.finishLeft(at: record.url),
               seconds >= EmptyCapture.minimumDuration else {
             KeyboardInterruptedRecording.clear(jobID: record.jobID)
             return
         }
+        record.recoveries += 1
+        record.save()
         Self.transcribingJobs.insert(record.jobID)
         let preferences = DictationPipeline.Preferences.current(style: KeyboardBridge().style, corrections: corrections())
         KeyboardProbeLog.shared.writeStart("transcribing a recording an earlier keyboard left: \(String(format: "%.1f", seconds)) s")
-        Task {
+        Task { [record] in
+            var kept = false
             defer {
                 Self.transcribingJobs.remove(record.jobID)
-                KeyboardInterruptedRecording.clear(jobID: record.jobID)
-                // A recording started meanwhile has its own record in place of this one.
-                try? FileManager.default.removeItem(at: record.url)
+                KeyboardInterruptedRecording.forget(jobID: record.jobID)
+                if !kept { try? FileManager.default.removeItem(at: record.url) }
             }
             do {
                 let (heard, language, _) = try await KeyboardCloudTranscription.transcribe(
@@ -1149,11 +1152,22 @@ final class KeyboardLocalDictation {
                     resultID: UUID().uuidString,
                     text: steps.formatted,
                     heard: steps.translated == nil ? steps.heard : nil,
-                    document: record.document,
+                    // Held text with no field goes into any, wrong for a recording this old.
+                    document: record.document ?? UUID(),
                     stoppedAfter: record.cutShort ? seconds : nil
                 )
             } catch {
                 KeyboardProbeLog.shared.write("a left recording didn't transcribe: \(Self.describe(error))")
+                // Not while another recording is under way: Retry's one place is then for that one.
+                guard let failure = error as? CloudTranscriptionFailure, failure.isWorthRetrying,
+                      Self.activeAudioHolders.isEmpty else { return }
+                kept = true
+                let message = UserFacingError.message(for: error, context: .transcription)
+                KeyboardKeptRecording.keep(
+                    record.url, seconds: seconds, message: message, offline: failure.isOffline,
+                    document: record.document, since: Date().timeIntervalSince1970
+                )
+                onKeptRecording?(message)
             }
         }
     }
