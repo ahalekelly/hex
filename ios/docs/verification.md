@@ -41,7 +41,11 @@ What the simulator proves and what only a physical iPhone can.
   mock microphone, and on a Mac without a microphone the warm session's
   recorder can't start, so how long a real microphone takes to open
   (getUserMedia, the audio session, the recorder) shows only on an iPhone, in
-  the probe log's `first audio` and `warm start` lines.
+  the probe log's `first audio` and `warm start` lines. Every build, Release too, also
+  writes `first audio` to the system log, with each step's milliseconds from touch-down
+  (`CaptureTimeline`) and where the microphone's ID came from (`saved`, `listed` or `default`),
+  whether WebKit rejected a saved one and whether the microphone was `reopened`: `sudo log collect --device-udid <UDID> --last 1h --output hex.logarchive`,
+  then `log show hex.logarchive --predicate 'subsystem == "akelly.hex.mobile.keyboard" AND category == "start"'`.
 - **Smart context autocorrect (Labs):** In the simulator the typing model runs on the CPU
   from a folder (`HEX_TYPING_LM_DIR`, [build and test](build-and-test.md)), and the tests
   cover the download's checks (size, digest, the zip's four entries, compiling, the marker
@@ -55,7 +59,7 @@ What the simulator proves and what only a physical iPhone can.
   load in a process rises 21 MB and takes 1.3 s with 16-bit weights, 129 MB and 2.0 s with
   8-bit ones, because Core ML keeps its compiled copy per process, so the app compiling
   first doesn't spare the keyboard its own. That is why the release is the 16-bit package
-  (69.5 MB), not the 8-bit one at half the size: a keyboard's limit is 131 to 177 MB. The
+  (69.5 MB), not the 8-bit one at half the size: a keyboard's limit is 77 to 177 MB. The
   release installs from its zip in the simulator and answers (`HEX_TYPING_LM_ZIP`). On the
   typing gate's held-out sentences with its weights, the switch takes noisy word errors
   from 83 to 73 of 2,131 words in English (the first 300 sentences), 100 to 93 of 1,350 in
@@ -290,15 +294,16 @@ What the simulator proves and what only a physical iPhone can.
   invariants, ITN + 24-hour/split-range clock formatting, post-tagger compound/email/developer
   token passes, safe zip unpacking + resumable `.pin` installation, `CleanupReconstruction`
   (670 cases), and `DictationPipeline` / `DictationController` gating.
-- **In-keyboard dictation memory:** Measured only in the simulator (Release,
+- **In-keyboard dictation memory:** Measured in the simulator (Release,
   iPhone 13, iOS 27.2, which enforces no limit and leaves out GPU memory; three
   runs each, the same before and after the full keyboard became the default):
   the full keyboard rests at 18.4–18.6 MB with Full Access and 18.0–18.3 MB
   without, and its first dictation reaches 30.8–31.8 MB within 3 s of the tap
   (peak 32.1–33.0 MB, so about 13 MB); the dictation bar rests at 20.7–20.8 MB
   and its first dictation reaches 27.3–27.9 MB (about 7 MB). Later dictations
-  add 1–5 MB. The 32 and 24 MB thresholds rest on that plus the Metal scope's
-  GPU memory, not on an iPhone's; `keyboard-capture-probe.log` records each
+  add 1–5 MB. On an iPhone 16 Pro a later dictation peaks about 4 MB above the
+  resting keyboard and uses no GPU memory. The 24 and 16 MB thresholds are about
+  twice those figures; `keyboard-capture-probe.log` records each
   step's footprint, peak and headroom, and keeps only its newest 256 KB once it
   passes 512 KB.
 - **Without Full Access:** Verified in the simulator with the keyboard in a

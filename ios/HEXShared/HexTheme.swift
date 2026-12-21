@@ -244,7 +244,7 @@ struct HexMarkView: View {
 }
 
 /// Static braided dot-matrix glyph for WidgetKit / Live Activity surfaces
-/// where SpringBoard renders archived display lists rather than Metal drawables.
+/// where SpringBoard renders archived display lists.
 struct HexDotMatrixBadge: View {
     var columns: Int = 21
     var rows: Int = 7
