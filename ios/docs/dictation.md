@@ -29,15 +29,16 @@ it on-device with Apple Speech, downloading the speech assets on first use
 keyboard on, with Parakeet on the Neural Engine in the keyboard's own process
 (`HEXKeyboard/KeyboardParakeet.swift`, below). With Full Access, the web view
 and its page load as the keyboard shows (unless memory is already short), without
-the microphone, so no orange dot shows until you dictate; the full keyboard's
-Hex key prepares only the page on touch-down. Capture starts when the tap or
-hold commits; sliding to the style menu never opens the microphone. Until the first
+the microphone, so no orange dot shows until you dictate. Capture starts at touch-down
+on the full keyboard's Hex key or the bar's Dictate or Hex mark, so the microphone opens while the
+touch becomes a tap or a hold; sliding to the style menu or a cancelled touch drops it,
+after the orange dot has shown and other audio has paused for a moment. Until the first
 real PCM audio buffer arrives, the keyboard shows a calm starting state
 (dim resting dots and a spinner in Done's spot, with ✕ active to cancel) and
 switches to active recording only once audio is flowing. iOS ends a keyboard that passes
 its memory limit (about 60–90 MB depending on the model), so while less is left
-than starting needs (`os_proc_available_memory`: 32 MB for the first
-dictation, 24 MB once the capture web view is loaded) Dictate and the Hex key
+than starting needs (`os_proc_available_memory`: 24 MB for the first
+dictation, 16 MB once the capture web view is loaded) Dictate and the Hex key
 say "Not enough memory to dictate here" in one line with **Open Hex** and ✕
 instead, and nothing opens unless Open Hex is tapped (`KeyboardDictationBlock`);
 Dictate works again by itself once there is room. Audio never leaves the iPhone. From iOS 26 Hex
@@ -921,7 +922,7 @@ transcript goes in as spoken and the keyboard says so for 8 s:
 "Couldn't translate, pasted as spoken" over the fix ("Download Chinese in
 Settings"), with **Open Hex**, the only part that opens anything, and ✕, which
 puts it away, in both keyboards; Open Hex opens Settings ›
-Dictation (`hex-dictation://keyboard/translation`). Settings keeps the
+Dictation (`akelly-hex://keyboard/translation`). Settings keeps the
 last failure (`experiments.translateDictation.lastFailure`, with Apple's
 error code, never the text) beside the download until a dictation
 translates. With Hinglish on, Hindi going into another language is
@@ -1034,14 +1035,12 @@ app, a warm session and the Action Button each kept 59.8 s.
   the dictation bar: a keyboard can't tell the screen locking from leaving
   the app, so it names both. What was said after the lock is not recorded.
 - ✓, a tap on the live words or a push-to-talk release keeps what was said up to
-  the tap. The capture page hands its audio over 4,096 samples (85 ms at 48 kHz)
-  at a time, and its stop used to drop the part-filled buffer, so the recording
-  ended 50–110 ms before the finger lifted (TestFlight build 147 and App Store
-  1.0.4, Live words on or off, simulator); a tap as the last syllable still
-  sounded could lose its end. The stop now waits for that buffer (at most 85 ms,
-  250 ms for a context that went quiet) before it lets the microphone go, so the
-  spinner shows that much later; a start meanwhile waits for it. The keyboard
-  hiding still finishes at once.
+  the tap. The capture page hands its audio over 1,024 samples at a time (64 ms
+  at 16 kHz), or 4,096 (85 ms at 48 kHz) when it can't have a 16 kHz context, so
+  at a tap it still holds the end of the last syllable. The stop waits for that
+  buffer (at most one buffer's length, 250 ms for a context that went quiet)
+  before it lets the microphone go, so the spinner shows that much
+  later; a start meanwhile waits for it. The keyboard hiding still finishes at once.
 - An in-keyboard capture that another sound interrupts waits for it instead
   of ending: a notification, an alarm or a call takes the audio session, and
   WebKit interrupts or suspends the capture page's `AudioContext` and mutes
@@ -1049,7 +1048,8 @@ app, a warm session and the Action Button each kept 59.8 s.
   `mute`, `unmute` and `ended` of its track and each `statechange` of its
   context, with its time, and the keyboard writes every one to the probe log
   (`page statechange at +4.2 s: context interrupted, track muted`). Every
-  250 ms the page resumes a context that isn't running, then opens the
+  250 ms, and at once for one that stops before the first buffer, the page
+  resumes a context that isn't running, then opens the
   microphone again for a track that ended or stayed muted for 3 s (again
   after 1, 2, 4 and then every 8 s), into the same context and capture: the
   same dictation goes on, with its file, live words and Type as I speak, and
@@ -1081,9 +1081,8 @@ app, a warm session and the Action Button each kept 59.8 s.
   100 ms. **Microphone** (`MicrophoneChoice`, `MicrophoneRoute`) picks each
   dictation's input: **Automatic** (the default) a wired or USB headset's
   microphone, the car's in CarPlay (the driver's microphone Siri uses, where
-  the iPhone's hears the speakers and the road), else the iPhone's, so AirPods
-  and other Bluetooth headphones keep playing at full quality and nothing
-  waits for call audio; **iPhone** always the built-in one; **Bluetooth** also
+  the iPhone's hears the speakers and the road), else the iPhone's; **iPhone**
+  always the built-in one; **Bluetooth** also
   Bluetooth microphones (AirPods, Bluetooth car kits, which iOS can't tell from
   headphones) while still mixing. On iOS 26+ without Voice Isolation, Bluetooth
   records in `.default` mode with `bluetoothHighQualityRecording` alongside
@@ -1101,10 +1100,15 @@ app, a warm session and the Action Button each kept 59.8 s.
   headset's call link can take 0.5–2 s, unmeasured here). The setting replaced
   Always use iPhone microphone: left on it reads as Automatic, turned off as
   Bluetooth. In-keyboard dictation asks WebKit for the same input by name
-  (`deviceId`), read from the keyboard's own session; left to itself WebKit
-  takes the input of the route already playing, the iPhone's while a car or
-  headphones play over A2DP. Its capture session (`playAndRecord`,
-  `videoChat`, no `mixWithOthers`) no app can change: other apps' video and
+  (`deviceId`), read from the keyboard's own session. Labels are readable only once the page
+  has had the microphone, so a start without an ID for it opens WebKit's default on a new
+  page, finds the ID and opens the microphone again by it; a page that has had the microphone
+  finds the ID first and opens once. The keyboard then saves the ID
+  (`KeyboardWebCapture.savedIDs`) and later starts ask for it directly. A start without an ID
+  records from a connected Bluetooth headset, though WebKit labels the track as the iPhone's
+  microphone. WebKit's capture session (`playAndRecord`,
+  `videoChat`, `allowBluetooth`, no `mixWithOthers`) no app can change: Bluetooth headphones
+  go into call audio while it records, whichever microphone it uses, other apps' video and
   music pause while it records and WebKit ends it without telling them, so
   after track teardown the keyboard pulses its own playback session with
   `notifyOthersOnDeactivation` (`InterruptedAudio`). If audio is still playing,

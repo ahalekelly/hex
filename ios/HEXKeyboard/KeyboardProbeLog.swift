@@ -4,6 +4,8 @@ import os
 final class KeyboardProbeLog: @unchecked Sendable {
     static let shared = KeyboardProbeLog()
 
+    private let startLogger = Logger(subsystem: "akelly.hex.mobile.keyboard", category: "start")
+
     #if DEBUG
     private let logger = Logger(subsystem: "anomaly.hex.mobile.keyboard", category: "capture-probe")
     private let lock = NSLock()
@@ -38,6 +40,13 @@ final class KeyboardProbeLog: @unchecked Sendable {
         #endif
     }
 
+    /// A dictation start's `CaptureTimeline` line, in every build's system log: step names and
+    /// figures only, never a device's name.
+    func writeStart(_ line: String) {
+        startLogger.notice("\(line, privacy: .public)")
+        write(line)
+    }
+
     /// Keeps the newest `trimmedBytes`, from the first whole line in them.
     static func trim(_ url: URL, keeping bytes: Int = trimmedBytes) {
         guard let data = try? Data(contentsOf: url), data.count > bytes else { return }
@@ -49,7 +58,6 @@ final class KeyboardProbeLog: @unchecked Sendable {
     }
 
     static func memory() -> String {
-        #if DEBUG
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
@@ -61,8 +69,5 @@ final class KeyboardProbeLog: @unchecked Sendable {
         let peak = result == KERN_SUCCESS ? Double(info.ledger_phys_footprint_peak) / 1_048_576 : -1
         let available = Double(os_proc_available_memory()) / 1_048_576
         return String(format: "[footprint %.1f MB, peak %.1f MB, headroom %.1f MB]", footprint, peak, available)
-        #else
-        return ""
-        #endif
     }
 }
