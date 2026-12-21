@@ -1026,20 +1026,18 @@ app, a warm session and the Action Button each kept 59.8 s.
   comes back there within 30 s, and is offered as Paste dictation
   anywhere else or later. A capture that goes quiet for 6 s finishes with
   what it heard, and a transcription stuck for 2 minutes is given up.
-- iOS freezes a keyboard seconds after the screen locks (11 s in the
-  simulator) and may end it before it has transcribed: the text then never
-  came, and the recording stayed in the keyboard's temporary folder, unheard
-  (simulator, the keyboard's process ended 20 s after the lock). Now the
-  recording of a dictation the keyboard closed during stays on disk, recorded
-  in the App Group (`keyboard.interruptedRecording`, `KeyboardInterruptedRecording`,
-  one at a time), until its text is held; the next keyboard that finds one
-  no process is transcribing transcribes it and holds its text as the first
-  would have, for up to 24 hours, after which it is deleted unheard. A
-  transcription the keyboard gave up on while it was away stays for the
-  next keyboard too. Paste dictation for a dictation cut short says for 8 s
-  where it stopped and why, "Stopped at 0:45" over "The keyboard was closed"
-  (the full keyboard's strip, with Paste), or on one line in the dictation
-  bar. What was said after the lock is not recorded.
+- iOS freezes a keyboard seconds after the screen locks (11 s in the simulator)
+  and may end it at any point, most likely off screen. The audio goes to a file
+  in the keyboard's temporary folder as it is spoken, noted in the App Group
+  from the first audio (`keyboard.interruptedRecording`,
+  `KeyboardInterruptedRecording`, one at a time) until its text is in or held.
+  The next keyboard that finds a note no process is recording or transcribing
+  completes the file's header (`KeyboardPCMFile.finishLeft`), transcribes it
+  and holds its text, for up to 24 hours, after which it is deleted unheard.
+  Paste dictation for a dictation cut short says for 8 s where it stopped and
+  why, "Stopped at 0:45" over "The keyboard was closed" (the full keyboard's
+  strip, with Paste), or on one line in the dictation bar. What was said after
+  the lock is not recorded.
 - ✓, a tap on the live words or a push-to-talk release keeps what was said up to
   the tap. The capture page hands its audio over 1,024 samples at a time (64 ms
   at 16 kHz), or 4,096 (85 ms at 48 kHz) when it can't have a 16 kHz context, so

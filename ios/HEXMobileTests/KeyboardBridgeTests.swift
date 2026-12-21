@@ -230,7 +230,7 @@ final class KeyboardBridgeTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let field = UUID()
         let record = KeyboardInterruptedRecording(
-            jobID: "a", fileName: "keyboard-\(UUID().uuidString).wav", document: field, seconds: 44.6, cutShort: true, at: 1_000
+            jobID: "a", fileName: "keyboard-\(UUID().uuidString).wav", document: field, cutShort: true, at: 1_000
         )
         try Data([1, 2, 3]).write(to: record.url)
 
