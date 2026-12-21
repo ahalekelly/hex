@@ -1033,7 +1033,9 @@ app, a warm session and the Action Button each kept 59.8 s.
   `KeyboardInterruptedRecording`, one at a time) until its text is in or held.
   The next keyboard that finds a note no process is recording or transcribing
   completes the file's header (`KeyboardPCMFile.finishLeft`), transcribes it
-  and holds its text, for up to 24 hours, after which it is deleted unheard.
+  and holds its text, for up to 24 hours and three tries,
+  after which it is deleted unheard; one the provider can't take now is kept
+  for Retry.
   Paste dictation for a dictation cut short says for 8 s where it stopped and
   why, "Stopped at 0:45" over "The keyboard was closed" (the full keyboard's
   strip, with Paste), or on one line in the dictation bar. What was said after
