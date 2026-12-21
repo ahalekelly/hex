@@ -1000,7 +1000,7 @@ final class KeyboardLocalDictation {
               case .active(let state) = session, state.resources.isStreaming else { return false }
         endWarmDucking()
         releaseSend(sent: false)
-        capture?.setReopensMicrophone(false)
+        capture?.setTakesAudioBack(false)
         Self.unattended = self
         KeyboardProbeLog.shared.writeStart("keyboard hidden while recording: recording on without it \(KeyboardProbeLog.memory())")
         let timer = Timer(timeInterval: 1, repeats: true) { _ in
@@ -1042,7 +1042,7 @@ final class KeyboardLocalDictation {
     /// Carries the recording on in the keyboard on screen and the field it's in.
     func resume(in host: UIView) {
         capture?.attach(to: host)
-        capture?.setReopensMicrophone(true)
+        capture?.setTakesAudioBack(true)
         // Before UIKit names the field, the last one stays: held text with no field goes into any.
         if let document = currentDocument() { session.job?.document = document }
         if case .active(let state) = session { Self.note(state.job, cutShort: true) }

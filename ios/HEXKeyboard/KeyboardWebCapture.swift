@@ -257,9 +257,9 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         }
     }
 
-    /// Whether the page may take the microphone back from another app's audio (`heal`).
-    func setReopensMicrophone(_ reopens: Bool) {
-        webView.evaluateJavaScript("reopens = \(reopens)")
+    /// Whether the page may take the audio back from another app (`heal`).
+    func setTakesAudioBack(_ takesAudioBack: Bool) {
+        webView.evaluateJavaScript("takesAudioBack = \(takesAudioBack)")
     }
 
     func detach() {
@@ -381,7 +381,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     let flushed = null, stopping = null;
     // For opening the microphone again (`heal`): the capture's constraints, when its track went
     // muted, the next try and its back-off, and the state the keyboard last heard (`report`).
-    let constraints = null, mutedAt = 0, reopens = true, reopening = false, nextReopen = 0, backoff = 1000, reported = "";
+    let constraints = null, mutedAt = 0, takesAudioBack = true, reopening = false, nextReopen = 0, backoff = 1000, reported = "";
     const post = (m) => webkit.messageHandlers.hex.postMessage(m);
     // Lockdown Mode leaves WebKit without getUserMedia and the Web Audio API, which no keyboard
     // API reports: the keyboard asks here, once per page, and says why a dictation can't start.
@@ -425,11 +425,13 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     // as it connects to the output when it wrongly takes the app to be in the background. Every
     // 250 ms, and at once when the context stops before the first buffer: resume a context that
     // isn't running, then open the microphone again for a track that ended or stayed muted 3 s,
-    // trying again after 1, 2, 4, then every 8 s. The same dictation carries on. Each try cuts off
-    // whatever the other app is playing, so none is made without the keyboard (`reopens`).
+    // trying again after 1, 2, 4, then every 8 s. The same dictation carries on. Resuming
+    // and opening both cut off whatever the other app is playing, so the page does neither
+    // without the keyboard (`takesAudioBack`).
     function heal() {
       if (!running || !ctx) return;
       report("check");
+      if (!takesAudioBack) return;
       if (ctx.state !== "running") {
         if (ctx.state !== "closed") ctx.resume().catch(() => {});
         return;
@@ -437,7 +439,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
       const t = track();
       const ended = !t || t.readyState === "ended";
       if (!ended && !(t.muted && Date.now() - mutedAt >= 3000)) return;
-      if (!reopens || reopening || Date.now() < nextReopen) return;
+      if (reopening || Date.now() < nextReopen) return;
       reopen(ended ? "ended" : "muted");
     }
     async function reopen(why) {
@@ -596,7 +598,7 @@ final class KeyboardWebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WK
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (ctx) { try { await ctx.close(); } catch (e) {} }
       ctx = stream = source = node = constraints = null;
-      reopens = true;
+      takesAudioBack = true;
       reopening = false;
       nextReopen = 0;
       backoff = 1000;
