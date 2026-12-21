@@ -651,7 +651,8 @@ nonisolated enum TranscriptFormatter {
 
     /// Abbreviations whose full stop ends no sentence ("Dr. Patel").
     private static let abbreviations: Set<String> = [
-        "mr", "mrs", "ms", "dr", "st", "jr", "sr", "prof", "vs", "etc", "inc", "ltd", "approx", "e.g", "i.e",
+        "mr", "mrs", "ms", "dr", "st", "jr", "sr", "prof", "vs", "etc", "inc", "ltd", "corp", "co", "dept", "approx",
+        "ave", "ft", "lb", "oz", "min", "hr", "e.g", "i.e",
     ]
 
     /// `line`'s sentences, each with its mark; one sentence or none returns `[line]`.
