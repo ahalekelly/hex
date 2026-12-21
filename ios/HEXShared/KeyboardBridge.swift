@@ -442,6 +442,9 @@ nonisolated enum KeyboardJobWatchdog {
     /// then needs up to a second to resume and open the microphone again; a call or an alarm
     /// outlasts this, and the dictation finishes with what was said, as it always did.
     static let captureInterruption: TimeInterval = 15
+    /// The same without a keyboard on screen: past a notification's tone, someone is playing
+    /// something, and it keeps the audio.
+    static let unattendedInterruption: TimeInterval = 3
 
     /// `lastProgress`: the stage's start, or the capture's last audio. `interruptedSince`: when
     /// the page said its capture was interrupted, nil while it isn't; that wait is never quiet.
