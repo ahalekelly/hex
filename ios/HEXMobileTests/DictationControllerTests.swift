@@ -949,6 +949,8 @@ final class DictationControllerTests: XCTestCase {
         await transcriber.setCannedOutput("we should use cloud code for this")
         let bridge = KeyboardBridge(defaults: defaults)
         let settings = AppleIntelligenceCleanupSettings(defaults: defaults)
+        let tagger = CleanupTaggerSettings(defaults: defaults)
+        tagger.isEnabled = false
         let cleaner = RecordingCleaner()
         cleaner.output = "We should use Claude Code for this."
         let controller = DictationController(
@@ -959,7 +961,8 @@ final class DictationControllerTests: XCTestCase {
             now: { now },
             autoPrepareOnInit: false,
             cleaner: cleaner,
-            cleanupSettings: settings
+            cleanupSettings: settings,
+            cleanupTaggerSettings: tagger
         )
         controller.prepareModel()
         try await settle()
@@ -1027,6 +1030,8 @@ final class DictationControllerTests: XCTestCase {
         let settings = CustomVocabularySettings(defaults: defaults)
         settings.terms = ["OpenCode"]
         let cleanupSettings = AppleIntelligenceCleanupSettings(defaults: defaults)
+        let tagger = CleanupTaggerSettings(defaults: defaults)
+        tagger.isEnabled = false
         let cleaner = RecordingCleaner()
         let controller = DictationController(
             audio: audio,
@@ -1037,6 +1042,7 @@ final class DictationControllerTests: XCTestCase {
             autoPrepareOnInit: false,
             cleaner: cleaner,
             cleanupSettings: cleanupSettings,
+            cleanupTaggerSettings: tagger,
             customVocabularySettings: settings
         )
         controller.prepareModel()
@@ -4728,8 +4734,8 @@ final class AudioSessionSetupTests: XCTestCase {
     }
 
     /// Ryan's car: in CarPlay, Automatic (the default) records from the car's microphone, not
-    /// the iPhone in its cupholder hearing the speakers. AirPods keep the iPhone's microphone
-    /// (music stays at full quality, nothing waits for call audio); Bluetooth takes theirs.
+    /// the iPhone in its cupholder hearing the speakers. With AirPods it records from
+    /// the iPhone's microphone; Bluetooth takes theirs.
     func testEachChoiceRecordsFromItsMicrophoneForTheRoute() {
         let routes: [(String, [Microphone], [MicrophoneChoice: Microphone])] = [
             ("nothing connected", [iPhoneMic], [.automatic: iPhoneMic, .iPhone: iPhoneMic, .bluetooth: iPhoneMic]),

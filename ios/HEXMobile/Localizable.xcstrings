@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Always the iPhone's own microphone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始终使用 iPhone 自带的麦克风"
+          }
+        }
+      }
+    },
     "Hold space to dictate" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1939,16 +1949,6 @@
         }
       }
     },
-    "Keeps music playing and starts faster" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音乐不会暂停，启动也更快"
-          }
-        }
-      }
-    },
     "Kept as is" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2785,12 +2785,22 @@
         }
       }
     },
-    "Needs an iPhone with 6 GB of memory" : {
+    "Use the Hex keyboard once with Full Access, then check back here." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要配备 6 GB 内存的 iPhone"
+            "value" : "开启完全访问后使用一次 Hex 键盘，再回来这里查看。"
+          }
+        }
+      }
+    },
+    "This iPhone's keyboard has %lld MB; the typing model needs %lld MB." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 iPhone 的键盘有 %1$lld MB 内存，输入模型需要 %2$lld MB。"
           }
         }
       }
@@ -5587,12 +5597,12 @@
         }
       }
     },
-    "The screen locked or you left the app" : {
+    "The keyboard was closed" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "屏幕已锁定，或你离开了该应用"
+            "value" : "键盘已关闭"
           }
         }
       }

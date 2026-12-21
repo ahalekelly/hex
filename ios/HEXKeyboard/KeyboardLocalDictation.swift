@@ -15,11 +15,13 @@ final class KeyboardLocalDictation {
     /// keyboard, `KeyboardHeldDictation`) and the field it was started in.
     private final class Job {
         let id: String
-        let document: UUID?
+        var document: UUID?
         var preferences: DictationPipeline.Preferences
         var interrupted = false
-        /// The finished recording's file name and length, once it stopped.
-        var recording: (fileName: String, seconds: TimeInterval)?
+        /// A retried kept recording's first failure (`KeyboardKeptRecording.at`).
+        var keptSince: TimeInterval?
+        /// The recording's file name, from its first audio.
+        var fileName: String?
         /// Where the recording stopped when the keyboard closed during it.
         var stoppedAfter: TimeInterval?
         /// Whether the preview showed words for this dictation when it stopped, which Labs ›
@@ -63,13 +65,12 @@ final class KeyboardLocalDictation {
     }
 
     /// Startup and streaming resources for one active capture. Holding `AudioSink` inside
-    /// `.awaitingFirstAudio` and `.streaming` makes `.recording` without a PCM file unrepresentable
-    /// and replaces `startPending`, `pcmFile`, `live`, `sendHeld`, and `timeline`.
+    /// `.awaitingFirstAudio` and `.streaming` makes `.recording` without a PCM file unrepresentable.
     @MainActor
     private enum CaptureResources {
-        case awaitingAudioSession(timeline: CaptureTimeline)
-        case awaitingPage(timeline: CaptureTimeline)
-        case awaitingFirstAudio(sink: AudioSink, timeline: CaptureTimeline)
+        case awaitingAudioSession
+        case awaitingPage
+        case awaitingFirstAudio(sink: AudioSink)
         case streaming(sink: AudioSink, audioStartedAt: TimeInterval)
 
         var isStreaming: Bool {
@@ -79,7 +80,7 @@ final class KeyboardLocalDictation {
 
         mutating func discard() {
             switch self {
-            case .awaitingFirstAudio(var sink, _), .streaming(var sink, _):
+            case .awaitingFirstAudio(var sink), .streaming(var sink, _):
                 sink.discard()
             case .awaitingAudioSession, .awaitingPage:
                 break
@@ -88,7 +89,7 @@ final class KeyboardLocalDictation {
 
         func sendMemoryWarning() {
             switch self {
-            case .awaitingFirstAudio(let sink, _), .streaming(let sink, _):
+            case .awaitingFirstAudio(let sink), .streaming(let sink, _):
                 sink.live?.memoryWarning()
             case .awaitingAudioSession, .awaitingPage:
                 break
@@ -101,6 +102,7 @@ final class KeyboardLocalDictation {
         let job: Job
         let requestedAt: TimeInterval
         var watch: KeyboardCaptureWatch
+        var timeline: CaptureTimeline
         var resources: CaptureResources
         var loudness: Float = -62
         var stopRequested = false
@@ -284,16 +286,18 @@ final class KeyboardLocalDictation {
     }
 
     /// Memory left below iOS's limit for this keyboard that the first dictation needs to start:
-    /// the capture web view, its page and WebKit's first use (7–11 MB in the simulator with
-    /// the recording screen), the Metal scope's device and pipeline (about 3.5 MB of GPU
-    /// memory the simulator doesn't count) and drawables, with margin. iOS ends a keyboard
-    /// that passes its limit, which varies by model (testers' 4 GB iPhones hit it), and
-    /// switches to the system keyboard; short of this, Dictate opens Hex instead.
-    static let startHeadroomNeeded = 32 * 1_048_576
+    /// the capture web view, its page and WebKit's first use with the recording screen (7 MB
+    /// in the simulator on the dictation bar, 13 MB on the full keyboard), and about as much
+    /// again for margin. iOS ends a keyboard that passes its limit, which varies by model
+    /// (testers' 4 GB iPhones hit it), and switches to the system keyboard; short of this,
+    /// Dictate opens Hex instead.
+    static let startHeadroomNeeded = 24 * 1_048_576
     /// Later dictations reuse the loaded web view, so only the capture and recording screen
     /// start (1–5 MB in the simulator on the dictation bar; up to 8 MB on the full keyboard,
-    /// which rebuilds its recording strip and briefly peaks leaving it).
-    static let restartHeadroomNeeded = 24 * 1_048_576
+    /// which rebuilds its recording strip and briefly peaks leaving it), doubled for margin.
+    /// An iPhone measures the same, as the recording screen uses no GPU memory: a later
+    /// dictation peaks about 4 MB up on an iPhone 16 Pro.
+    static let restartHeadroomNeeded = 16 * 1_048_576
 
     /// Whether in-keyboard dictation can start without passing the memory limit. Where iOS
     /// doesn't say (0, the simulator), it can.
@@ -309,6 +313,7 @@ final class KeyboardLocalDictation {
     }
 
     var isActive: Bool { phase.isActive }
+    var isIdle: Bool { phase == .idle }
 
     /// The capture for `jobID` is the one running: armed, starting, or recording.
     private func isCapturing(_ jobID: String) -> Bool { phase.isCapturing(jobID) }
@@ -358,10 +363,21 @@ final class KeyboardLocalDictation {
         KeyboardProbeLog.shared.write("capture prepared in \(Int(Date().timeIntervalSince(started) * 1000)) ms \(KeyboardProbeLog.memory())")
     }
 
-    private func acquireCaptureForStart(in host: UIView) -> KeyboardWebCapture? {
-        keyboardHiding = false
+    /// Whether a start has a web view to record in: this keyboard's own, the shared one, or room
+    /// for a dedicated one. Those are capped at 1 and need the start headroom, so duplicate VCs
+    /// cannot trigger a 60 MB extension jetsam.
+    private func hasCaptureForStart() -> Bool {
         if capture?.isTornDown == true { capture = nil }
         if Self.sharedCapture?.isTornDown == true { Self.sharedCapture = nil }
+        if let capture, capture !== Self.sharedCapture { return true }
+        if Self.ownership.canAcquire(by: ownerID) { return true }
+        let headroom = os_proc_available_memory()
+        return Self.dedicatedCaptures.isEmpty && (headroom == 0 || headroom >= Self.startHeadroomNeeded)
+    }
+
+    /// Call only when `hasCaptureForStart`.
+    private func acquireCaptureForStart(in host: UIView) -> KeyboardWebCapture {
+        keyboardHiding = false
         if let own = capture, own !== Self.sharedCapture {
             own.attach(to: host)
             return own
@@ -373,13 +389,6 @@ final class KeyboardLocalDictation {
             Self.ownership.beginCapture(by: ownerID)
             capture = shared
             return shared
-        }
-        // Cap secondary dedicated WKWebViews to 1 and enforce start headroom so duplicate VCs
-        // cannot trigger a 60 MB extension jetsam.
-        let headroom = os_proc_available_memory()
-        guard Self.dedicatedCaptures.isEmpty,
-              headroom == 0 || headroom >= Self.startHeadroomNeeded else {
-            return nil
         }
         let dedicated = KeyboardWebCapture(host: host)
         capture = dedicated
@@ -520,19 +529,46 @@ final class KeyboardLocalDictation {
     /// doesn't have entitlements to record audio"), so capture runs in WebKit's media
     /// process through getUserMedia, attributed to Hex's microphone permission.
     /// The page asks for Settings › Microphone's input by name (`microphone(for:)`): left to
-    /// itself, WebKit takes the input of the route already playing, the iPhone's microphone
-    /// while a car or headphones play over A2DP, whatever the setting.
+    /// itself, iOS records from a connected Bluetooth headset, whatever the setting.
     /// WebKit's capture session doesn't mix: other apps' video and music pause while it
     /// records, and `releaseAudioSession` asks them to resume afterwards.
     /// `pressedAt` is the Hex key's touch-down (wall clock), where the start's timeline begins.
     /// A capture armed at touch-down becomes this dictation.
     func start(in host: UIView, microphone: MicrophoneChoice, pressedAt: TimeInterval? = nil) {
+        KeyboardKeptRecording.discard()
         if case .armed = session {
             keepArmed()
             return
         }
         guard !isActive else { return }
         begin(in: host, microphone: microphone, pressedAt: pressedAt, armed: false)
+    }
+
+    /// A failed transcription's recording is kept for Retry (`KeyboardKeptRecording`): says what
+    /// failed, for the keyboard to offer Retry beside it.
+    var onKeptRecording: ((String) -> Void)?
+
+    /// Retry: sends the kept recording again, into the field the keyboard is in now.
+    func retryKeptRecording() {
+        guard #available(iOS 26.0, *), !isActive, let kept = KeyboardKeptRecording.take() else { return }
+        KeyboardProbeLog.shared.write("retrying a kept recording: \(String(format: "%.1f", kept.seconds)) s")
+        let preferences = DictationPipeline.Preferences.current(style: KeyboardBridge().style, corrections: corrections())
+        let job = Job(id: UUID().uuidString, document: currentDocument(), preferences: preferences)
+        job.keptSince = kept.at
+        transcribe(job, url: kept.url, seconds: kept.seconds)
+    }
+
+    /// Touch-down on the Hex key, or the bar's Dictate or Hex mark: capture starts now, unseen, so the microphone
+    /// opens while the touch becomes a tap or a hold (`start` keeps it) or a slide or a
+    /// cancelled touch (`discard` drops it, with nothing transcribed).
+    func arm(in host: UIView, microphone: MicrophoneChoice, pressedAt: TimeInterval) {
+        // Without the microphone, the tap's own start says so.
+        guard !isActive, Self.microphoneAllowed else { return }
+        guard let jobID = begin(in: host, microphone: microphone, pressedAt: pressedAt, armed: true) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.armedTimeout) { [weak self] in
+            guard let self, case .armed(let armed) = self.session, armed.job.id == jobID else { return }
+            self.discard(reason: "never kept")
+        }
     }
 
     /// The touch became a slide (the style menu) or was cancelled: the touch-down capture
@@ -558,7 +594,8 @@ final class KeyboardLocalDictation {
             releaseAudioSession()
             KeyboardProbeLog.shared.write("FAILED: \(detail ?? message) \(KeyboardProbeLog.memory())")
             setSession(.failed(message: message, until: Date().timeIntervalSince1970 + 6))
-        case .capturing(let state):
+        case .capturing(var state):
+            state.timeline.mark(.kept)
             setSession(.active(state))
             let liveLabel = state.resources.isStreaming ? "already live" : "waiting for first audio"
             KeyboardProbeLog.shared.write("touch-down capture kept after \(Int((Date().timeIntervalSince1970 - state.requestedAt) * 1000)) ms (\(liveLabel))")
@@ -582,42 +619,28 @@ final class KeyboardLocalDictation {
             fail("Allow the microphone in Hex first")
             return nil
         }
-        let jobID = UUID().uuidString
-        let requestedAt = Date()
-        let requestedTime = requestedAt.timeIntervalSince1970
-        let preferences = DictationPipeline.Preferences.current(
-            style: KeyboardBridge().style,
-            corrections: corrections()
-        )
-        let job = Job(id: jobID, document: currentDocument(), preferences: preferences)
-        let timeline = CaptureTimeline(
-            pressedAt: min(pressedAt ?? requestedTime, requestedTime),
-            requestedAt: requestedTime
-        )
-        let state = CapturingState(
-            job: job,
-            requestedAt: requestedTime,
-            watch: KeyboardCaptureWatch(startedAt: requestedTime),
-            resources: .awaitingAudioSession(timeline: timeline)
-        )
-        guard let capture = acquireCaptureForStart(in: host) else {
+        // Before anything touches other apps' audio.
+        guard hasCaptureForStart() else {
             fail(UserFacingError.Context.microphone.fallback, detail: "No memory or slot for secondary capture web view")
             return nil
         }
-        setSession(armed ? .armed(.capturing(state)) : .active(state))
-        capture.onEvent = { [weak self] event in
-            self?.handle(event, jobID: jobID, requestedAt: requestedAt)
-        }
+        let jobID = UUID().uuidString
+        let requestedAt = Date()
+        let requestedTime = requestedAt.timeIntervalSince1970
         let voiceIsolationEnabled = VoiceIsolationSettings().isEnabled
         let label = armed ? ", touch-down" : ""
-        Self.audioSessionQueue.async { [weak self, weak capture] in
+        // `setSession` would end it only after the session is set up, deactivating it again.
+        Self.warmDucking.end()
+        // Before the preparation below, which it overlaps: its answer waits for the main thread.
+        Self.audioSessionQueue.async { [weak self] in
             log.write("start(web\(label)): mic=\(Self.describe(AVAudioApplication.shared.recordPermission)) app=\(appAllowed ? "granted" : "no") speech=\(Self.describe(SFSpeechRecognizer.authorizationStatus())) \(KeyboardProbeLog.memory())")
             let otherAudio = AVAudioSession.sharedInstance().isOtherAudioPlaying
             let input = Self.microphone(for: microphone, voiceIsolation: voiceIsolationEnabled)
+            let readyAt = Date().timeIntervalSince1970
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, let capture, self.capture === capture,
-                          self.advanceFromAudioSession(jobID: jobID) else { return }
+                    guard let self, self.advanceFromAudioSession(jobID: jobID, readyAt: readyAt),
+                          let capture = self.capture else { return }
                     self.otherAudioAtStart = self.otherAudioAtStart || otherAudio
                     capture.start(
                         microphone: input?.name,
@@ -627,24 +650,41 @@ final class KeyboardLocalDictation {
                 }
             }
         }
+        CloudTranscription.connect()
+        let preferences = DictationPipeline.Preferences.current(
+            style: KeyboardBridge().style,
+            corrections: corrections()
+        )
+        let job = Job(id: jobID, document: currentDocument(), preferences: preferences)
+        var timeline = CaptureTimeline(pressedAt: min(pressedAt ?? requestedTime, requestedTime))
+        timeline.mark(.start, at: requestedTime)
+        if !armed { timeline.mark(.kept, at: requestedTime) }
+        let state = CapturingState(
+            job: job,
+            requestedAt: requestedTime,
+            watch: KeyboardCaptureWatch(startedAt: requestedTime),
+            timeline: timeline,
+            resources: .awaitingAudioSession
+        )
+        let capture = acquireCaptureForStart(in: host)
+        KeyboardMemoryTally.count(.dictation)
+        setSession(armed ? .armed(.capturing(state)) : .active(state))
+        capture.beginStart { [weak self] event in
+            self?.handle(event, jobID: jobID, requestedAt: requestedAt)
+        }
+        _ = mutateCapturing(jobID: jobID) { $0.timeline.mark(.prepared) }
         return jobID
     }
 
-    private func advanceFromAudioSession(jobID: String) -> Bool {
-        switch session {
-        case .armed(.capturing(var state)) where state.job.id == jobID:
-            guard case .awaitingAudioSession(let timeline) = state.resources else { return false }
-            state.resources = .awaitingPage(timeline: timeline)
-            setSession(.armed(.capturing(state)))
-            return true
-        case .active(var state) where state.job.id == jobID:
-            guard case .awaitingAudioSession(let timeline) = state.resources else { return false }
-            state.resources = .awaitingPage(timeline: timeline)
-            setSession(.active(state))
-            return true
-        default:
-            return false
+    private func advanceFromAudioSession(jobID: String, readyAt: TimeInterval) -> Bool {
+        var advanced = false
+        _ = mutateCapturing(jobID: jobID) { state in
+            guard case .awaitingAudioSession = state.resources else { return }
+            state.timeline.mark(.session, at: readyAt)
+            state.resources = .awaitingPage
+            advanced = true
         }
+        return advanced
     }
 
     /// Asks the video or music the capture interrupted to resume (`InterruptedAudio`), once
@@ -735,24 +775,23 @@ final class KeyboardLocalDictation {
     private func handle(_ event: KeyboardWebCapture.Event, jobID: String, requestedAt: Date) {
         let log = KeyboardProbeLog.shared
         switch event {
-        case .started(let sampleRate, let bufferFrames, let device, let steps):
-            log.write("web capture started in \(Int(Date().timeIntervalSince(requestedAt) * 1000)) ms at \(Int(sampleRate)) Hz (-> \(Int(KeyboardPCMFile.targetSampleRate)) Hz) from \(device) \(KeyboardProbeLog.memory())")
+        case .started(let start):
+            let sampleRate = start.sampleRate
+            log.write("web capture started in \(Int(Date().timeIntervalSince(requestedAt) * 1000)) ms at \(Int(sampleRate)) Hz (-> \(Int(KeyboardPCMFile.targetSampleRate)) Hz) from \(start.device) \(KeyboardProbeLog.memory())")
             var openError: Error?
             var accepted = false
             let matched = mutateCapturing(jobID: jobID) { state in
-                guard case .awaitingPage(var timeline) = state.resources else { return }
+                guard case .awaitingPage = state.resources else { return }
                 accepted = true
                 if let capture {
-                    timeline.noteStarted(capture: capture, steps: steps, sampleRate: sampleRate, bufferFrames: bufferFrames)
+                    state.timeline.noteStarted(capture: capture, start: start)
                 }
                 do {
                     let url = FileManager.default.temporaryDirectory.appendingPathComponent("keyboard-\(jobID).wav")
                     let pcmFile = try KeyboardPCMFile(url: url, inputSampleRate: sampleRate)
                     let live = KeyboardLiveDictation.start(sampleRate: sampleRate, text: liveText)
-                    state.resources = .awaitingFirstAudio(
-                        sink: AudioSink(pcmFile: pcmFile, live: live),
-                        timeline: timeline
-                    )
+                    state.resources = .awaitingFirstAudio(sink: AudioSink(pcmFile: pcmFile, live: live))
+                    state.timeline.mark(.fileOpen)
                 } catch {
                     openError = error
                 }
@@ -766,18 +805,22 @@ final class KeyboardLocalDictation {
                 capture?.stop(discardPendingBuffer: true)
                 fail(UserFacingError.Context.microphone.fallback, detail: "Could not create audio file: \(Self.describe(openError))")
             }
-        case .samples(let data, let peak):
+        case .samples(let data, let peak, let capturedAt):
             guard !data.isEmpty else { return }
             let now = Date().timeIntervalSince1970
             var stopAfterFirstChunk = false
             _ = mutateCapturing(jobID: jobID) { state in
                 state.watch.heardAudio(at: now)
                 state.loudness = peak > 0 ? max(-62, 20 * log10(peak)) : -62
+                if let line = state.timeline.noteBuffer(peak: peak, capturedAt: capturedAt, receivedAt: now) {
+                    log.writeStart("\(line) \(KeyboardProbeLog.memory())")
+                }
                 switch state.resources {
-                case .awaitingFirstAudio(var sink, let timeline):
-                    log.write("\(timeline.firstBuffer(at: now)) \(KeyboardProbeLog.memory())")
+                case .awaitingFirstAudio(var sink):
                     sink.append(data)
                     state.resources = .streaming(sink: sink, audioStartedAt: now)
+                    state.job.fileName = sink.pcmFile.url.lastPathComponent
+                    Self.note(state.job, cutShort: true)
                     stopAfterFirstChunk = state.stopRequested
                 case .streaming(var sink, let audioStartedAt):
                     sink.append(data)
@@ -941,6 +984,71 @@ final class KeyboardLocalDictation {
         return restartedAt
     }
 
+    /// The recording whose keyboard closed over an app still in front, as scrolling does. It goes
+    /// on until the next keyboard takes it (`takeUnattended`) or `unattendedLimit` passes.
+    private static var unattended: KeyboardLocalDictation?
+    private static var unattendedTimer: Timer?
+    static let unattendedLimit: TimeInterval = 5 * 60
+    private static var hostLeftAt: TimeInterval = 0
+
+    /// Leaves this recording going without its keyboard, which needs a new `KeyboardLocalDictation`
+    /// then; false when it has to finish instead (`keyboardWillHide`). iOS freezes a keyboard
+    /// soon after its app leaves the screen, so a recording can't outlast that.
+    func leaveUnattended() -> Bool {
+        let now = Date().timeIntervalSince1970
+        guard KeyboardWebCapture.recordsWhileHidden, Self.unattended == nil, now - Self.hostLeftAt > 1,
+              case .active(let state) = session, state.resources.isStreaming else { return false }
+        endWarmDucking()
+        releaseSend(sent: false)
+        capture?.setTakesAudioBack(false)
+        Self.unattended = self
+        KeyboardProbeLog.shared.writeStart("keyboard hidden while recording: recording on without it \(KeyboardProbeLog.memory())")
+        let timer = Timer(timeInterval: 1, repeats: true) { _ in
+            MainActor.assumeIsolated { Self.checkUnattended(since: now) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        Self.unattendedTimer = timer
+        return true
+    }
+
+    private static func checkUnattended(since leftAt: TimeInterval) {
+        let now = Date().timeIntervalSince1970
+        if case .active(let state) = unattended?.session, state.resources.isStreaming,
+           !state.watch.isStalled(now: now), now - leftAt < unattendedLimit,
+           now - (state.watch.interruptedSince ?? now) < KeyboardJobWatchdog.unattendedInterruption { return }
+        finishUnattended(reason: "over, interrupted or unclaimed after \(Int(now - leftAt)) s")
+    }
+
+    private static func finishUnattended(reason: String) {
+        guard let dictation = takeUnattended() else { return }
+        KeyboardProbeLog.shared.writeStart("recording without a keyboard finishes: \(reason)")
+        dictation.keyboardWillHide()
+    }
+
+    /// The app the keyboard is in left the screen, or the screen locked.
+    static func hostLeft() {
+        hostLeftAt = Date().timeIntervalSince1970
+        finishUnattended(reason: "the app left the screen")
+    }
+
+    /// The recording left going, for the keyboard now on screen to `resume`.
+    static func takeUnattended() -> KeyboardLocalDictation? {
+        unattendedTimer?.invalidate()
+        unattendedTimer = nil
+        defer { unattended = nil }
+        return unattended
+    }
+
+    /// Carries the recording on in the keyboard on screen and the field it's in.
+    func resume(in host: UIView) {
+        capture?.attach(to: host)
+        capture?.setTakesAudioBack(true)
+        // Before UIKit names the field, the last one stays: held text with no field goes into any.
+        if let document = currentDocument() { session.job?.document = document }
+        if case .active(let state) = session { Self.note(state.job, cutShort: true) }
+        KeyboardProbeLog.shared.writeStart("keyboard back: the same recording goes on in it \(KeyboardProbeLog.memory())")
+    }
+
     /// The keyboard is going away mid-dictation (dismissed, or another app came forward).
     /// A touch still deciding is dropped; a recording stops and keeps what was said, without
     /// waiting for the page (WebKit may not answer once the keyboard is gone); and the job's
@@ -964,7 +1072,6 @@ final class KeyboardLocalDictation {
             if !job.interrupted {
                 job.interrupted = true
                 KeyboardProbeLog.shared.write("keyboard hidden while transcribing: holding its text for the next keyboard")
-                Self.leaveRecording(of: job)
             }
         case .finished(let job, let result):
             // Shown but not yet inserted: the next keyboard inserts it.
@@ -1013,26 +1120,33 @@ final class KeyboardLocalDictation {
         }
     }
 
-    /// A recording an earlier keyboard closed during and never transcribed (iOS ended it while
-    /// the screen was locked): transcribe it now and hold its text, as that keyboard would have.
+    /// A recording whose keyboard iOS ended before it was transcribed: transcribe it now and hold
+    /// its text, as that keyboard would have.
     private func recoverLeftRecording(now: TimeInterval) {
-        guard #available(iOS 26.0, *), let record = KeyboardInterruptedRecording.load(),
+        guard #available(iOS 26.0, *), Self.activeAudioHolders.isEmpty,
+              var record = KeyboardInterruptedRecording.load(),
               !Self.transcribingJobs.contains(record.jobID) else { return }
-        guard !record.isExpired(at: now), FileManager.default.fileExists(atPath: record.url.path) else {
+        guard !record.isExpired(at: now), record.recoveries < KeyboardInterruptedRecording.maximumRecoveries,
+              let seconds = try? KeyboardPCMFile.finishLeft(at: record.url),
+              seconds >= EmptyCapture.minimumDuration else {
             KeyboardInterruptedRecording.clear(jobID: record.jobID)
             return
         }
+        record.recoveries += 1
+        record.save()
         Self.transcribingJobs.insert(record.jobID)
         let preferences = DictationPipeline.Preferences.current(style: KeyboardBridge().style, corrections: corrections())
-        KeyboardProbeLog.shared.write("transcribing a recording an earlier keyboard left: \(String(format: "%.1f", record.seconds)) s")
-        Task {
+        KeyboardProbeLog.shared.writeStart("transcribing a recording an earlier keyboard left: \(String(format: "%.1f", seconds)) s")
+        Task { [record] in
+            var kept = false
             defer {
                 Self.transcribingJobs.remove(record.jobID)
-                KeyboardInterruptedRecording.clear(jobID: record.jobID)
+                KeyboardInterruptedRecording.forget(jobID: record.jobID)
+                if !kept { try? FileManager.default.removeItem(at: record.url) }
             }
             do {
-                let (heard, language, _) = try await KeyboardTranscription.transcribe(
-                    record.url, hints: preferences.recognitionHints, audioSeconds: record.seconds
+                let (heard, language, _) = try await KeyboardCloudTranscription.transcribe(
+                    record.url, hints: preferences.recognitionHints, audioSeconds: seconds
                 )
                 let steps = await DictationPipeline(preferences: preferences, language: language.identifier)
                     .run(heard, translationSource: language.locale.language)
@@ -1041,11 +1155,22 @@ final class KeyboardLocalDictation {
                     resultID: UUID().uuidString,
                     text: steps.formatted,
                     heard: steps.translated == nil ? steps.heard : nil,
-                    document: record.document,
-                    stoppedAfter: record.cutShort ? record.seconds : nil
+                    // Held text with no field goes into any, wrong for a recording this old.
+                    document: record.document ?? UUID(),
+                    stoppedAfter: record.cutShort ? seconds : nil
                 )
             } catch {
                 KeyboardProbeLog.shared.write("a left recording didn't transcribe: \(Self.describe(error))")
+                // Not while another recording is under way: Retry's one place is then for that one.
+                guard let failure = error as? CloudTranscriptionFailure, failure.isWorthRetrying,
+                      Self.activeAudioHolders.isEmpty else { return }
+                kept = true
+                let message = UserFacingError.message(for: error, context: .transcription)
+                KeyboardKeptRecording.keep(
+                    record.url, seconds: seconds, message: message, offline: failure.isOffline,
+                    document: record.document, since: Date().timeIntervalSince1970
+                )
+                onKeptRecording?(message)
             }
         }
     }
@@ -1091,16 +1216,15 @@ final class KeyboardLocalDictation {
     /// from the recording they left (`recoverLeftRecording`).
     private static var transcribingJobs: Set<String> = []
 
-    /// Keeps `job`'s recording for whichever keyboard comes next, in case iOS ends this one
+    /// Notes `job`'s recording for whichever keyboard comes next, in case iOS ends this one
     /// before it has transcribed it (`KeyboardInterruptedRecording`).
-    private static func leaveRecording(of job: Job) {
-        guard let recording = job.recording else { return }
+    private static func note(_ job: Job, cutShort: Bool) {
+        guard let fileName = job.fileName else { return }
         KeyboardInterruptedRecording(
             jobID: job.id,
-            fileName: recording.fileName,
+            fileName: fileName,
             document: job.document,
-            seconds: recording.seconds,
-            cutShort: job.stoppedAfter != nil,
+            cutShort: cutShort,
             at: Date().timeIntervalSince1970
         ).save()
     }
@@ -1153,14 +1277,18 @@ final class KeyboardLocalDictation {
             setSession(.idle)
             return
         }
+        transcribe(job, url: file.url, seconds: seconds)
+    }
+
+    /// Transcribes `job`'s recording and finishes the job with its text, or fails it.
+    @available(iOS 26.0, *)
+    private func transcribe(_ job: Job, url: URL, seconds: TimeInterval) {
+        let jobID = job.id
         let transcribingStartedAt = Date().timeIntervalSince1970
         setSession(.transcribing(job: job, startedAt: transcribingStartedAt, task: nil))
-        let url = file.url
-        job.recording = (url.lastPathComponent, seconds)
-        if job.interrupted {
-            job.stoppedAfter = seconds
-            Self.leaveRecording(of: job)
-        }
+        job.fileName = url.lastPathComponent
+        if job.interrupted { job.stoppedAfter = seconds }
+        Self.note(job, cutShort: job.interrupted)
         let preferences = job.preferences
         let hints = preferences.recognitionHints
         Self.transcribingJobs.insert(job.id)
@@ -1168,8 +1296,8 @@ final class KeyboardLocalDictation {
             defer { Self.transcribingJobs.remove(job.id) }
             let started = Date()
             do {
-                let (heard, language, engine) = try await KeyboardTranscription.transcribe(url, hints: hints, audioSeconds: seconds)
-                // A recording left for the next keyboard stays until its text is held.
+                let (heard, language, engine) = try await KeyboardCloudTranscription.transcribe(url, hints: hints, audioSeconds: seconds)
+                // Its record stays until its text is held for the next keyboard.
                 if !job.interrupted { try? FileManager.default.removeItem(at: url) }
                 let locale = language.identifier
                 // The app's steps (but Apple Intelligence's cleanup), snapshotted at capture start.
@@ -1225,8 +1353,17 @@ final class KeyboardLocalDictation {
                     )
                 ))
             } catch {
-                // Given up on with the keyboard gone, its recording waits for the next keyboard.
-                if !(job.interrupted && Task.isCancelled) {
+                let message = UserFacingError.message(for: error, context: .transcription)
+                let failure = error as? CloudTranscriptionFailure
+                let kept = !job.interrupted && !Task.isCancelled && failure?.isWorthRetrying == true
+                if kept {
+                    KeyboardInterruptedRecording.forget(jobID: job.id)
+                    KeyboardKeptRecording.keep(
+                        url, seconds: seconds, message: message, offline: failure?.isOffline == true,
+                        document: job.document, since: job.keptSince ?? Date().timeIntervalSince1970
+                    )
+                } else if !(job.interrupted && Task.isCancelled) {
+                    // Given up on with the keyboard gone, its recording waits for the next keyboard.
                     try? FileManager.default.removeItem(at: url)
                     KeyboardInterruptedRecording.clear(jobID: job.id)
                 }
@@ -1235,10 +1372,8 @@ final class KeyboardLocalDictation {
                 if EmptyCapture.endsQuietly(error) {
                     self.endQuietly("no speech")
                 } else {
-                    self.fail(
-                        UserFacingError.message(for: error, context: .transcription),
-                        detail: "Transcription failed: \(Self.describe(error))"
-                    )
+                    self.fail(message, detail: "Transcription failed: \(Self.describe(error))")
+                    if kept { self.onKeptRecording?(message) }
                 }
             }
         }

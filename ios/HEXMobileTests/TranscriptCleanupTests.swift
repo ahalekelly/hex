@@ -805,7 +805,7 @@ final class SpokenCleanupRulesTests: XCTestCase {
             ("The train leaves at 7.15 in the morning.", "The train leaves at 7.15 in the morning."), // Apple Samantha/Ryan
             ("The train leaves at seven fifteen in the morning.", "The train leaves at seven fifteen in the morning."), // Parakeet Ryan
             // 30, time: Wake me up at six A.M. tomorrow.
-            ("Wake me up at 6 a.m. tomorrow.", "Wake me up at 6 a.m. Tomorrow."), // Parakeet Samantha, Apple Samantha
+            ("Wake me up at 6 a.m. tomorrow.", "Wake me up at 6 a.m. tomorrow."), // Parakeet Samantha, Apple Samantha
             ("Wake me up at six AM to morrow.", "Wake me up at 6 AM to morrow."), // Parakeet Ryan
             ("Wake me up at 6 AM tomorrow.", "Wake me up at 6 AM tomorrow."), // Apple Ryan
             // 31, date: My birthday is November twenty second.
@@ -1531,6 +1531,14 @@ final class SpokenCleanupRulesTests: XCTestCase {
             "I think I'll go, it's fine."
         )
         XCTAssertEqual(TranscriptFormatter.format("first line\nsecond line", style: .polished), "First line.\nSecond line.")
+        // An abbreviation's full stop starts no sentence; an ordinary word's does.
+        for text in [
+            "Eggs, milk, etc. and then go home.", "Snacks (e.g. chips) or fruit (apples, etc.) are fine.",
+            "The U.S. and Canada.", "It is 10 ft. long and takes 5 min. or less.",
+        ] {
+            XCTAssertEqual(TranscriptFormatter.format(text, style: .polished), text)
+        }
+        XCTAssertEqual(TranscriptFormatter.format("It broke. then I left.", style: .polished), "It broke. Then I left.")
         XCTAssertEqual(TranscriptFormatter.format("Shopping list:", style: .polished), "Shopping list:")
         XCTAssertEqual(TranscriptFormatter.format("好的，明天见。", style: .polished, language: "zh-CN"), "好的，明天见。")
         XCTAssertEqual(TranscriptFormatter.format("好的，明天见", style: .polished, language: "zh-CN"), "好的，明天见。")

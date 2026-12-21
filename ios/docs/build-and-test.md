@@ -2,7 +2,7 @@
 
 Part of [Hex for iPhone](../README.md).
 
-Prerequisites: Xcode 26+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0+.
+Prerequisites: Xcode 27+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0+.
 
 ```sh
 cd ios
@@ -28,7 +28,8 @@ holding a compiled `HexTypingLM.mlmodelc`, the release's `tokenizer.json` and
 `metadata.json`. With it set (`TEST_RUNNER_HEX_TYPING_LM_DIR` for xcodebuild), the opt-in
 tests run against the real model: `CleanupV3Tests` checks the tokenizer against the
 trainer's on every case of the exporter's `tokenizer-parity.json`,
-`KeyboardRuntimeFixesTests` the model's answers against its `reference.json`, and
+`KeyboardRuntimeFixesTests` the room it makes for a dictation and its answers against
+its `reference.json`, and
 `RetroactiveRepairTests` the repair corpus with the model answering. `HEX_TYPING_LM_ZIP`
 names the release's own zip (`HexTypingLM-38M-v1-fp16.zip`): `CleanupV3Tests` then puts it
 through the installer as a download would be (its size and digest must be the pinned ones),
