@@ -170,6 +170,7 @@ final class KeyboardViewController: UIInputViewController {
         // Not in viewDidLoad: iOS loads keyboards it never shows (a field that closes at once),
         // and leaks most of those whose view already holds something (iOS 27, any custom keyboard).
         mountSurface()
+        localDictation.keyboardWillShow(in: view)
         fullKeyboard?.prepareForField()
         isShown = true
         if let kept = KeyboardKeptRecording.pending {
@@ -313,7 +314,7 @@ final class KeyboardViewController: UIInputViewController {
         closeBarEmojiPanel()
         // A dictation under way finishes without the keyboard, and the next one delivers it.
         liveTyping.keyboardWillHide()
-        localDictation.keyboardWillHide()
+        localDictation.keyboardWillHide(goesOn: true)
         endTypingLogSession(reason: "disappear", settleDictation: editContext)
         pollTimer?.invalidate()
         pollTimer = nil
