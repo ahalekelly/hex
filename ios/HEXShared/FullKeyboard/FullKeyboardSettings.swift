@@ -518,7 +518,7 @@ struct FullKeyboardSettings {
     /// Settings › Labs › Smart context autocorrect: autocorrect also reads the sentence before
     /// the word, with a typing model Hex downloads over Wi-Fi (`TypingLMModelStore`) and the
     /// keyboard runs on the iPhone (`KeyboardNeuralLM`). On by default on eligible iPhones
-    /// (`TypingLMHardwareGate.isEligible()`, 6 GB or more): unset or true is on and false off,
+    /// (`TypingLMHardwareGate.isEligible()`): unset or true is on and false off,
     /// so anyone who turned it off keeps it off. Without Full Access, on ineligible iPhones, or
     /// before the model is there, the keyboard corrects exactly as before. Stored as
     /// `experiments.smartContextAutocorrect`.

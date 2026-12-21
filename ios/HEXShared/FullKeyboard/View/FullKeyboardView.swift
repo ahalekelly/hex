@@ -6,6 +6,7 @@ import UIKit
 /// Dictation state comes from the same `KeyboardViewModel` the dictation bar uses.
 @MainActor
 final class FullKeyboardView: UIView {
+    private let counted = KeyboardMemoryTally.Alive(.fullKeyboard)
     let model: KeyboardViewModel
     let engine: FullKeyboardEngine
     weak var hostController: UIInputViewController? {
@@ -191,7 +192,7 @@ final class FullKeyboardView: UIView {
     /// From the emoji key to the panel's suggestions laid out, for probes.
     var lastEmojiPanelLatency: TimeInterval?
 
-    /// Exposed so unit tests can verify lazy allocation and teardown of the Metal recording panel.
+    /// Exposed so unit tests can verify lazy allocation and teardown of the recording panel.
     var hasAllocatedRecordingPanel: Bool { recordingPanel != nil }
 
     init(model: KeyboardViewModel, target: KeyboardTextTarget, autocorrect: AutocorrectEngine? = nil) {
@@ -669,7 +670,7 @@ final class FullKeyboardView: UIView {
         syncClipboardHistory()
     }
 
-    /// Releases transient popups and idle Metal panels when the keyboard hides while keeping the
+    /// Releases transient popups and the idle recording panel when the keyboard hides while keeping the
     /// core key plane and lexicon warm for instant re-appearance.
     func keyboardDidDisappear() {
         closeEmojiPanel()
@@ -685,7 +686,7 @@ final class FullKeyboardView: UIView {
         }
     }
 
-    /// Frees non-essential UI and Metal drawables when the extension approaches its memory ceiling.
+    /// Frees non-essential UI when the extension approaches its memory ceiling.
     func handleMemoryWarning() {
         KeyboardKeyPlaneView.purgeCaches()
         dismissStyleMenu()
@@ -965,7 +966,7 @@ final class FullKeyboardView: UIView {
     /// Hex, and ✕.
     var dictationBlockNotice: KeyboardStripNotice? {
         guard model.hasFullAccess, let block = model.dictationBlock else { return nil }
-        return KeyboardStripNotice(title: block.line, detail: "", button: block.opensHex ? String(localized: "Open Hex") : "", dismissible: true)
+        return KeyboardStripNotice(title: block.line, detail: "", button: block.action ?? "", dismissible: true)
     }
 
     /// The notice's ✕ puts away the notice that shows.
@@ -993,6 +994,7 @@ final class FullKeyboardView: UIView {
 
     func refreshRecordingPanel() {
         guard let panel = recordingPanel, showsRecording else { return }
+        panel.showsOffline = model.isOffline
         panel.update(
             phase: model.dotScopePhase,
             style: model.style
