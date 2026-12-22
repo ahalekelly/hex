@@ -202,6 +202,7 @@ final class KeyboardViewController: UIInputViewController {
         fullKeyboard?.keyboardDidAppear()
         fullKeyboard?.offerModelNotice()
         fullKeyboard?.offerTypingModelNotice(onWiFi: connectivity.isUnmetered == true)
+        if hasFullAccess { TypingLMBackgroundDownload.checkInInKeyboard() }
         // Onboarding's practice tells Hex's keyboard on screen from another one, or iOS's
         // dictation, by these.
         bridge.recordKeyboardShown(at: Date().timeIntervalSince1970)
