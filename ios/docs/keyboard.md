@@ -535,8 +535,13 @@ not be there.
   background download to the keyboard if it is still running, otherwise it launches Hex in
   the background (`HexAppDelegate`); either stores the zip, and Hex installs it right away
   when woken (in about 30 seconds iOS doesn't promise) or when it next opens, on any
-  connection. iOS doesn't wake an app the user swiped away or one with Background App
-  Refresh off, so a day after the keyboard's first try, while the model is still missing and
+  connection. A zip the keyboard stored waits for Hex, so the keyboard also queues a wake
+  request on the session (a `HEAD` of the release, starting two minutes on, or a quarter
+  of the time the zip has waited if longer): finishing while no keyboard is connected, it
+  makes iOS wake Hex, and a keyboard that sees it finish queues the next. Each appearance
+  while a download is under way or stored connects to the session, so a new keyboard
+  collects one iOS finished meanwhile. iOS may never wake Hex (Background App Refresh off,
+  for one), so a day after the keyboard's first try, while the model is still missing and
   opening Hex would get it (room for it, and a stored zip or Wi-Fi by Hex's rule), the keyboard shows
   **Finish setting up Smart context** in the notice strip; its Open Hex chip opens
   Settings › Labs at the switch (`akelly-hex://keyboard/smart-context`). It has no ✕ and goes once
