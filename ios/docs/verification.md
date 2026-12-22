@@ -69,9 +69,14 @@ What the simulator proves and what only a physical iPhone can.
   at home): the zip took 8 s, so a keyboard shown for 5 s took it itself; with the
   keyboard ended after 1.5 s, iOS woke Hex 40 to 55 s later, also after Hex was swiped
   away, and Hex installed the model in 0.7 to 2.5 s (verify, unpack and compile each
-  under 0.6 s). **Requires a physical iPhone:** that the model runs on the Neural Engine there and how long a word boundary takes, the first load's rise inside the
-  keyboard's limit, what iOS does on a memory warning with both models loaded, and the
-  download over a real connection. The keyboard's probe log says each time it loads the
+  under 0.6 s). A keyboard hidden but still running gets no completions; only one on
+  screen does. With the zip stored by a keyboard on screen and then hidden, its wake
+  request woke Hex 2 min 3 s after the keyboard was dismissed, and Hex installed the
+  model in 2.4 s without being opened. In the simulator, a keyboard process that outlived
+  a hand-off to Hex listed the handed-off task as running with nothing received, until
+  it failed with -997 (lost connection to the transfer service) or the process ended.
+  **Requires a physical iPhone:** that the model runs on the Neural Engine there and how long a word boundary takes, the first load's rise inside the
+  keyboard's limit, and what iOS does on a memory warning with both models loaded. The keyboard's probe log says each time it loads the
   model or why it didn't, with its limit, footprint and room.
 - **Apple Speech hint:** Custom vocabulary's contextual strings are best effort
   and unverified on a physical iPhone. Apple documents contextual strings only
