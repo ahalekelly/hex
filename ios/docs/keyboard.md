@@ -536,7 +536,12 @@ not be there.
   the background (`HexAppDelegate`); either stores the zip, and Hex installs it right away
   when woken (in about 30 seconds iOS doesn't promise) or when it next opens, on any
   connection. iOS doesn't wake an app the user swiped away or one with Background App
-  Refresh off. `TypingLMInstaller` checks the size and digest before
+  Refresh off, so a day after the keyboard's first try, while the model is still missing and
+  opening Hex would get it (room for it, and a stored zip or Wi-Fi by Hex's rule), the keyboard shows
+  **Finish setting up Smart context** in the notice strip; its Open Hex chip opens
+  Settings › Labs at the switch (`akelly-hex://keyboard/smart-context`). It has no ✕ and goes once
+  the model is installed or the switch is off (typing hides it until the keyboard next
+  appears). `TypingLMInstaller` checks the size and digest before
   it reads the zip (a wrong file is deleted), unpacks only the release's four entries
   (`HexTypingLM.mlpackage`, `tokenizer.json`, `metadata.json`, `LICENSES.md`) with the
   cleanup model's safe unzip, compiles the package in the app, writes the tokenizer as the

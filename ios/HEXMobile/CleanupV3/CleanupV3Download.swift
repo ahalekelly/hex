@@ -44,7 +44,7 @@ final class CleanupV3Download {
         }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            let unmetered = KeyboardParakeetDownload.isUnmetered(
+            let unmetered = KeyboardParakeetSettings.isUnmetered(
                 satisfied: path.status == .satisfied,
                 expensive: path.isExpensive,
                 constrained: path.isConstrained,

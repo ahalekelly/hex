@@ -2389,7 +2389,7 @@ final class DictationControllerTests: XCTestCase {
 
     func testTheKeyboardsSpeechModelNeverDownloadsByItselfOverCellular() {
         func unmetered(satisfied: Bool = true, expensive: Bool = false, constrained: Bool = false, cellular: Bool = false) -> Bool {
-            KeyboardParakeetDownload.isUnmetered(satisfied: satisfied, expensive: expensive, constrained: constrained, cellular: cellular)
+            KeyboardParakeetSettings.isUnmetered(satisfied: satisfied, expensive: expensive, constrained: constrained, cellular: cellular)
         }
         XCTAssertTrue(unmetered(), "Wi-Fi, or a VPN over Wi-Fi")
         XCTAssertFalse(unmetered(satisfied: false), "no connection")

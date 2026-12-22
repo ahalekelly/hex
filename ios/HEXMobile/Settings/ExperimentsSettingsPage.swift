@@ -13,6 +13,9 @@ struct ExperimentsSettingsPage: View {
     @State private var adaptiveTouchStatus = AdaptiveTouchStatus.sessionOnly
     @State private var confirmingTouchReset = false
     @State private var signatureDraft = SignatureSettings().signedText
+    /// Starts at Smart context autocorrect instead of the top.
+    var opensAtSmartContext = false
+    static let smartContextRow = "smart-context-autocorrect"
 
     private func toggleBinding(_ get: @escaping () -> Bool, _ set: @escaping (Bool) -> Void) -> Binding<Bool> {
         Binding(
@@ -72,7 +75,7 @@ struct ExperimentsSettingsPage: View {
     }
 
     var body: some View {
-        SettingsPageScaffold(title: "Labs") {
+        SettingsPageScaffold(title: "Labs", startsAt: opensAtSmartContext ? Self.smartContextRow : nil) {
             dictationSection
             outputSection
             languagesSection
@@ -455,6 +458,7 @@ struct ExperimentsSettingsPage: View {
     @ViewBuilder
     private var typingSection: some View {
         SettingsSectionHeader(title: "Typing")
+            .id(Self.smartContextRow)
 
         SettingsCard {
             SettingsToggleRow(

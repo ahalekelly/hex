@@ -108,18 +108,23 @@ extension FullKeyboardView {
         refreshStrip()
     }
 
-    // MARK: New speech model
+    // MARK: Missing models
 
-    /// Two-line notice with an Open Hex chip while the model the keyboard would dictate with
-    /// isn't downloaded (`KeyboardParakeetNotice`).
+    /// A notice with an Open Hex chip while a model the keyboard needs isn't installed: the
+    /// one it would dictate with (`KeyboardParakeetNotice`), else Smart context autocorrect's
+    /// (`offerTypingModelNotice`).
     var modelNotice: KeyboardStripNotice? {
-        guard showsModelNotice, !isDictating else { return nil }
-        return KeyboardStripNotice(
-            title: String(localized: "New speech model"),
-            detail: String(localized: "Downloads in Hex on Wi-Fi"),
-            button: String(localized: "Open Hex"),
-            dismissible: true
-        )
+        guard !isDictating else { return nil }
+        if showsModelNotice {
+            return KeyboardStripNotice(
+                title: String(localized: "New speech model"),
+                detail: String(localized: "Downloads in Hex on Wi-Fi"),
+                button: String(localized: "Open Hex"),
+                dismissible: true
+            )
+        }
+        guard showsTypingModelNotice else { return nil }
+        return KeyboardStripNotice(title: String(localized: "Finish setting up Smart context"), detail: "", button: String(localized: "Open Hex"))
     }
 
     /// When the keyboard appears: only with Full Access (the App Group, where the model and the
@@ -136,11 +141,28 @@ extension FullKeyboardView {
         refreshStrip()
     }
 
+    /// When the keyboard appears: Smart context autocorrect's model still isn't installed a day
+    /// after the keyboard started downloading it, and opening Hex would get it
+    /// (`TypingLMBackgroundDownload.waitsForHex`). The Open Hex chip opens Settings › Labs at
+    /// it, where its download shows. No ✕: typing hides it until the next appearance.
+    func offerTypingModelNotice(onWiFi: Bool) {
+        guard !showsTypingModelNotice, model.hasFullAccess, !isDictating,
+              engine.target.isSecureTextEntry != true, engine.target.textContentType != .oneTimeCode,
+              TypingLMHardwareGate.isEligible(), FullKeyboardSettings().smartContextAutocorrect,
+              TypingLMBackgroundDownload.waitsForHex(onWiFi: onWiFi) else { return }
+        showsTypingModelNotice = true
+        refreshStrip()
+    }
+
     private var isDictating: Bool {
         model.stagePhase == .starting || model.stagePhase == .recording || model.stagePhase == .transcribing
     }
 
     func openHexForModel() {
+        guard showsModelNotice else {
+            hideModelNotice()
+            return model.onOpenURL?(KeyboardLaunchRequest.smartContextSettings.url) ?? ()
+        }
         KeyboardParakeetNotice().recordOpened()
         hideModelNotice()
         model.onOpenURL?(KeyboardParakeetNotice.opensHex)
@@ -154,8 +176,9 @@ extension FullKeyboardView {
 
     /// Typing or dictating takes the strip back.
     func hideModelNotice() {
-        guard showsModelNotice else { return }
+        guard showsModelNotice || showsTypingModelNotice else { return }
         showsModelNotice = false
+        showsTypingModelNotice = false
         refreshStrip()
     }
 }

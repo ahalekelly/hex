@@ -42,7 +42,8 @@ struct ContentView: View {
     @Bindable var dictation: DictationController
     @Binding var openedFromKeyboard: Bool
     @Binding var showSetup: Bool
-    /// A settings page the keyboard asked for (`KeyboardLaunchRequest.translationSettings`).
+    /// A settings page the keyboard asked for (`KeyboardLaunchRequest.translationSettings`);
+    /// Labs opens at Smart context autocorrect (`KeyboardLaunchRequest.smartContextSettings`).
     var openPage: Binding<SettingsPage?> = .constant(nil)
     /// Goes up by one at each Open Hex from the keyboard's Hex key menu
     /// (`KeyboardLaunchRequest.home`): Settings closes back to Home.
@@ -53,6 +54,7 @@ struct ContentView: View {
     @State private var settingsPath = SettingsSnapshotFixture.initialPath
     /// Settings › Dictation opened from the speech model card: it starts at that card's row.
     @State private var dictationOpensAtSpeechModel = false
+    @State private var labsOpensAtSmartContext = false
     @State private var showAcknowledgements = false
     /// What's new, open over Home: once after an update (WhatsNew), or from its row.
     @State private var whatsNew: WhatsNewRelease?
@@ -187,6 +189,7 @@ struct ContentView: View {
         }
         .onChange(of: openPage.wrappedValue, initial: true) { _, page in
             guard let page else { return }
+            labsOpensAtSmartContext = page == .experiments
             settingsPath = [page]
             openPage.wrappedValue = nil
         }
@@ -238,7 +241,10 @@ struct ContentView: View {
             }
         }
         .onChange(of: settingsPath) { _, path in
-            if path.isEmpty { dictationOpensAtSpeechModel = false }
+            if path.isEmpty {
+                dictationOpensAtSpeechModel = false
+                labsOpensAtSmartContext = false
+            }
         }
     }
 
@@ -496,7 +502,7 @@ struct ContentView: View {
         case .privacy:
             PrivacySettingsPage()
         case .experiments:
-            ExperimentsSettingsPage()
+            ExperimentsSettingsPage(opensAtSmartContext: labsOpensAtSmartContext)
         }
     }
 

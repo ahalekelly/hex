@@ -79,7 +79,7 @@ final class SpeechModelDownloadNetwork {
         guard watchesConnection, monitor == nil else { return }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            let unmetered = KeyboardParakeetDownload.isUnmetered(
+            let unmetered = KeyboardParakeetSettings.isUnmetered(
                 satisfied: path.status == .satisfied,
                 expensive: path.isExpensive,
                 constrained: path.isConstrained,
@@ -210,13 +210,6 @@ final class KeyboardParakeetDownload {
     /// Otherwise only with nothing holding it.
     nonisolated static func downloads(turnedOnByHand: Bool, hold: Hold?) -> Bool {
         turnedOnByHand ? hold != .keyboardTooSmall : hold == nil
-    }
-
-    /// Whether a connection lets the download start by itself: up, not expensive (a personal
-    /// hotspot, or cellular as iOS usually prices it), not Low Data Mode, and not over cellular
-    /// at all, because iOS reports 5G as not expensive under "Allow More Data on 5G".
-    nonisolated static func isUnmetered(satisfied: Bool, expensive: Bool, constrained: Bool, cellular: Bool) -> Bool {
-        satisfied && !expensive && !constrained && !cellular
     }
 
     nonisolated static func freeBytes() -> Int64? {

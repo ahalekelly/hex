@@ -87,6 +87,9 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     case pasteSettings
     /// Opens Hex at Home: the Hex key menu's Open Hex.
     case home
+    /// Opens Settings › Labs at Smart context autocorrect, whose row shows its model's download:
+    /// the keyboard's Finish setting up Smart context notice.
+    case smartContextSettings
     case startSession(requestedAt: TimeInterval?)
     case startRecording(
         jobID: String,
@@ -118,6 +121,8 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
             self = .pasteSettings
         case "/home":
             self = .home
+        case "/smart-context":
+            self = .smartContextSettings
         case "/start":
             self = .startSession(requestedAt: requestedAt)
         case "/record":
@@ -135,14 +140,14 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     /// Opens a page of Hex, starting no session.
     var opensPage: Bool {
         switch self {
-        case .setup, .translationSettings, .pasteSettings, .home: true
+        case .setup, .translationSettings, .pasteSettings, .home, .smartContextSettings: true
         case .startSession, .startRecording: false
         }
     }
 
     var requestedAt: TimeInterval? {
         switch self {
-        case .setup, .translationSettings, .pasteSettings, .home:
+        case .setup, .translationSettings, .pasteSettings, .home, .smartContextSettings:
             nil
         case .startSession(let ts), .startRecording(_, let ts, _):
             ts
@@ -172,6 +177,9 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
 
         case .home:
             components.path = "/home"
+
+        case .smartContextSettings:
+            components.path = "/smart-context"
 
         case .startSession(let requestedAt):
             components.path = "/start"

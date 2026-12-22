@@ -35,7 +35,11 @@ nonisolated final class TypingLMBackgroundDownload: NSObject, URLSessionDownload
     private static let keyboardSession = session { _ in }
     /// In the App Group: when the keyboard last tried to start a download.
     static let keyboardStartedKey = "experiments.smartContextAutocorrect.keyboardDownloadStarted"
-    /// A download that failed is tried again a day later, never on each appearance.
+    /// In the App Group: when the keyboard first started a download of the model, until it is
+    /// installed (`waitsForHex`).
+    static let keyboardTryingSinceKey = "experiments.smartContextAutocorrect.keyboardTryingSince"
+    /// A download that failed is tried again a day later, never on each appearance; after a
+    /// day without the model, the keyboard asks to open Hex (`waitsForHex`).
     private static let retryInterval: TimeInterval = 86_400
 
     /// In the keyboard while the model isn't installed: at most once a day, starts the download
@@ -46,12 +50,10 @@ nonisolated final class TypingLMBackgroundDownload: NSObject, URLSessionDownload
         guard let defaults = KeyboardBridge.sharedDefaults,
               now.timeIntervalSince1970 - defaults.double(forKey: keyboardStartedKey) >= retryInterval else { return }
         defaults.set(now.timeIntervalSince1970, forKey: keyboardStartedKey)
-        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-        let free = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage
-        guard !isRemovedByUser,
-              TypingLMModelStore.downloadedArchiveDate() == nil,
-              (free ?? 0) >= TypingLMModelStore.freeSpaceNeeded else { return }
+        guard !isRemovedByUser, TypingLMModelStore.downloadedArchiveDate() == nil, hasRoom else { return }
+        if defaults.object(forKey: keyboardTryingSinceKey) == nil {
+            defaults.set(now.timeIntervalSince1970, forKey: keyboardTryingSinceKey)
+        }
         let session = keyboardSession
         session.getAllTasks { tasks in
             guard tasks.isEmpty else {
@@ -63,6 +65,25 @@ nonisolated final class TypingLMBackgroundDownload: NSObject, URLSessionDownload
             TypingLMModelStore.recordDownload("downloading")
             TypingLMModelStore.log.notice("keyboard: started the download")
         }
+    }
+
+    /// Whether opening Hex would get the model the keyboard has been trying to get for a day
+    /// (iOS held the download back, never woke Hex, cut its install short, or the download
+    /// keeps failing): Hex installs a stored download on any connection, and on Wi-Fi
+    /// (`onWiFi`, `KeyboardParakeetSettings.isUnmetered`) downloads it itself while open.
+    static func waitsForHex(onWiFi: Bool, now: Date = Date()) -> Bool {
+        guard let since = KeyboardBridge.sharedDefaults?.object(forKey: keyboardTryingSinceKey) as? Double,
+              now.timeIntervalSince1970 - since >= retryInterval,
+              TypingLMModelStore.installed() == nil, hasRoom else { return false }
+        return onWiFi || TypingLMModelStore.downloadedArchiveDate() != nil
+    }
+
+    /// Whether the iPhone has the room Hex needs to install the model.
+    private static var hasRoom: Bool {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let free = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+        return (free ?? 0) >= TypingLMModelStore.freeSpaceNeeded
     }
 
     /// In Hex, woken for the keyboard's session: takes its events, then lets the session go so a

@@ -2495,6 +2495,16 @@
         }
       }
     },
+    "Finish setting up Smart context" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成智能语境设置"
+          }
+        }
+      }
+    },
     "Downloads in Hex on Wi-Fi" : {
       "localizations" : {
         "zh-Hans" : {
