@@ -137,6 +137,7 @@ final class SettingsHierarchyTests: XCTestCase {
                 keyboardLimit: { eligible ? TypingLMBudget.requiredLimit : TypingLMBudget.requiredLimit - 1 },
                 isInstalled: { installed },
                 freeBytes: { freeBytes },
+                hasStoredDownload: { false },
                 mayAutoDownloadInProcess: { true },
                 install: holdOpen,
                 remove: { 72_000_000 }
@@ -246,6 +247,7 @@ final class SettingsHierarchyTests: XCTestCase {
             keyboardLimit: { TypingLMBudget.requiredLimit },
             isInstalled: { false },
             freeBytes: { TypingLMModelStore.freeSpaceNeeded },
+            hasStoredDownload: { false },
             mayAutoDownloadInProcess: { true },
             install: { _, _ in
                 let run = runs.withLock { $0 += 1; return $0 }

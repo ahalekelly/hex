@@ -3,7 +3,9 @@ import UIKit
 @MainActor
 final class HexAppDelegate: NSObject, UIApplicationDelegate {
     private var installing = UIBackgroundTaskIdentifier.invalid
-    private var eventsHandled: (() -> Void)?
+    /// Every wake's completion handler, called once the install it waits for ends: iOS may
+    /// wake Hex again before an install ends.
+    private var eventsHandled: [() -> Void] = []
 
     /// iOS launches or wakes Hex in the background when the typing model download the keyboard
     /// started (`TypingLMBackgroundDownload`) finishes while the keyboard isn't running. Hex
@@ -19,11 +21,13 @@ final class HexAppDelegate: NSObject, UIApplicationDelegate {
         let clock = ContinuousClock()
         let started = clock.now
         let elapsed: @Sendable () -> Double = { (clock.now - started) / .milliseconds(1) / 1000 }
-        eventsHandled = completionHandler
-        installing = application.beginBackgroundTask(withName: "typing-model-install") {
-            log.notice("app: background time ran out after \(elapsed(), format: .fixed(precision: 1)) s")
-            TypingLMDownload.shared.stopTask()
-            self.finish()
+        eventsHandled.append(completionHandler)
+        if installing == .invalid {
+            installing = application.beginBackgroundTask(withName: "typing-model-install") {
+                log.notice("app: background time ran out after \(elapsed(), format: .fixed(precision: 1)) s")
+                TypingLMDownload.shared.stopTask()
+                self.finish()
+            }
         }
         TypingLMBackgroundDownload.finishInApp {
             Task { @MainActor in
@@ -36,8 +40,9 @@ final class HexAppDelegate: NSObject, UIApplicationDelegate {
     }
 
     private func finish() {
-        eventsHandled?()
-        eventsHandled = nil
+        let handlers = eventsHandled
+        eventsHandled = []
+        handlers.forEach { $0() }
         guard installing != .invalid else { return }
         UIApplication.shared.endBackgroundTask(installing)
         installing = .invalid

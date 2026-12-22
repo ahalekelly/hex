@@ -398,10 +398,11 @@ final class TypingLMDownload {
     }
 
     /// Hex was woken for the keyboard's download (`TypingLMBackgroundDownload`): installs what
-    /// it stored as `startAutomaticallyIfNeeded` would, and returns once that has run. Without
-    /// one it downloads nothing, which iOS would suspend.
+    /// it stored as `startAutomaticallyIfNeeded` would, past an earlier failure, and returns
+    /// once that has run. Without one it downloads nothing, which iOS would suspend.
     func installKeyboardDownload() async {
         guard hasStoredDownload() else { return }
+        if case .failed = state { state = .idle }
         startAutomaticallyIfNeeded()
         await task?.value
     }
