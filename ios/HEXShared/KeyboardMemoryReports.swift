@@ -5,7 +5,7 @@ import Foundation
 /// samples of what its memory held and what it was doing, and sends them to Hex Cloud's
 /// developer at most every six hours. They decide which iPhones can run Smart context
 /// autocorrect, whose model must fit under the keyboard's limit, and show what drives the peaks.
-/// On until turned off; the reports carry no text, audio or settings.
+/// On until turned off; the reports carry no text, audio or settings beyond the typing model's state.
 nonisolated struct KeyboardMemoryReports {
     static let enabledKey = "diagnostics.keyboardMemoryReports"
     private static let installKey = "diagnostics.keyboardMemoryReports.install"
@@ -56,6 +56,10 @@ nonisolated struct KeyboardMemoryReports {
         /// fragmentation only the second.
         var heapUsed: Int
         var heapReserved: Int
+        /// Smart context autocorrect's model: "off" with its switch off, else
+        /// `KeyboardNeuralLM.Status.logName`, which says why it isn't loaded. Nil until the
+        /// keyboard's first look.
+        var typingModel: String?
         /// The kernel's counts of kinds of memory in the footprint. They overlap (purgeable memory
         /// in use is also anonymous), so only `regions` adds up to it.
         var anonymous: Int
@@ -99,6 +103,7 @@ nonisolated struct KeyboardMemoryReports {
     /// This process's entry; nil until a keyboard opened in it.
     nonisolated(unsafe) private static var process: Process?
     nonisolated(unsafe) private static var activity: Set<Activity> = []
+    nonisolated(unsafe) private static var typingModel: String?
 
     /// Watches the footprint while a keyboard is up and keeps it: ten times a second while it is
     /// doing something, once a second otherwise.
@@ -116,9 +121,11 @@ nonisolated struct KeyboardMemoryReports {
                 // A peak can come from what began since the last look, so its sample gets both.
                 DispatchQueue.main.async {
                     let now = look()
+                    let model = FullKeyboardSettings().smartContextAutocorrect ? KeyboardNeuralLM.shared.status.logName : "off"
                     queue.async {
                         guard !timer.isCancelled else { return }
                         activity = now
+                        typingModel = model
                         if let sampled { KeyboardMemoryReports().label(sampleAt: sampled, now) }
                     }
                 }
@@ -188,6 +195,7 @@ nonisolated struct KeyboardMemoryReports {
             at: time, moment: moment, activity: Self.activity,
             footprint: Int(info.phys_footprint), peak: Int(info.ledger_phys_footprint_peak),
             heapUsed: Int(heap.size_in_use), heapReserved: Int(heap.size_allocated),
+            typingModel: Self.typingModel,
             anonymous: Int(info.internal), compressed: Int(info.compressed),
             purgeable: Int(info.ledger_purgeable_nonvolatile + info.ledger_purgeable_novolatile_compressed),
             network: Int(info.ledger_tag_network_nonvolatile + info.ledger_tag_network_nonvolatile_compressed),
