@@ -3,6 +3,7 @@ import UIKit
 
 @main
 struct HEXMobileApp: App {
+    @UIApplicationDelegateAdaptor(HexAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var dictation: DictationController
     @State private var openedFromKeyboard = Self.initialOpenedFromKeyboard

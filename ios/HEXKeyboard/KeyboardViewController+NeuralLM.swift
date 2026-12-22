@@ -10,6 +10,7 @@ extension KeyboardViewController {
     /// keys are up and memory allowed it), and never while the speech model loads, so two
     /// first loads' rises don't add up. A model that is loaded, or one this process set
     /// aside, makes this a no-op; turned off, `FullKeyboardView.syncSmartContext` lets it go.
+    /// A model that isn't there is downloaded (`TypingLMBackgroundDownload`) for Hex to install.
     func syncTypingLM(shown: Bool, memoryWarned: Bool) {
         guard shown, mayRunOptionalWork, hasFullAccess, TypingLMHardwareGate.isEligible(),
               FullKeyboardSettings().smartContextAutocorrect,
@@ -18,5 +19,6 @@ extension KeyboardViewController {
         let model = KeyboardNeuralLM.shared
         model.setLog { KeyboardProbeLog.shared.write($0) }
         model.warmUp(memoryWarned: memoryWarned)
+        if model.status == .unavailable(.notInstalled) { TypingLMBackgroundDownload.startInKeyboard() }
     }
 }

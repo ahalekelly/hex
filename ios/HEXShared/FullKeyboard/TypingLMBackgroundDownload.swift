@@ -1,0 +1,119 @@
+import Foundation
+import os
+
+/// Smart context autocorrect's model download that the keyboard starts and iOS carries out, so
+/// an iPhone whose owner never opens Hex still gets the model. The keyboard only starts it, on
+/// a background `URLSession` of its own, on Wi-Fi as Hex's automatic download is; it never
+/// unpacks or compiles, which would not fit its memory. iOS hands the finished download to the
+/// keyboard while it runs, and otherwise launches Hex in the background with the session's
+/// events (`HexAppDelegate`). Either way it lands where `TypingLMInstaller` resumes a download
+/// (`TypingLMModelStore.partialURL`), and Hex installs it then or when it next opens.
+nonisolated final class TypingLMBackgroundDownload: NSObject, URLSessionDownloadDelegate, Sendable {
+    static let identifier = "\(KeyboardBridge.appGroup).typing-lm"
+    private static let process = Bundle.main.bundleURL.pathExtension == "appex" ? "keyboard" : "app"
+
+    private let eventsDelivered: @Sendable (URLSession) -> Void
+
+    private init(eventsDelivered: @escaping @Sendable (URLSession) -> Void) {
+        self.eventsDelivered = eventsDelivered
+    }
+
+    private static func session(eventsDelivered: @escaping @Sendable (URLSession) -> Void) -> URLSession {
+        let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
+        // Without it iOS invalidates an extension's background session as it is made.
+        configuration.sharedContainerIdentifier = KeyboardBridge.appGroup
+        configuration.sessionSendsLaunchEvents = true
+        configuration.isDiscretionary = false
+        configuration.allowsCellularAccess = false
+        configuration.allowsExpensiveNetworkAccess = false
+        configuration.allowsConstrainedNetworkAccess = false
+        return URLSession(
+            configuration: configuration, delegate: TypingLMBackgroundDownload(eventsDelivered: eventsDelivered), delegateQueue: nil
+        )
+    }
+
+    private static let keyboardSession = session { _ in }
+    /// In the App Group: when the keyboard last tried to start a download.
+    static let keyboardStartedKey = "experiments.smartContextAutocorrect.keyboardDownloadStarted"
+    /// A download that failed is tried again a day later, never on each appearance.
+    private static let retryInterval: TimeInterval = 86_400
+
+    /// In the keyboard while the model isn't installed: at most once a day, starts the download
+    /// unless the user removed it, a finished download waits for Hex, a download is already
+    /// under way, or the iPhone lacks the room Hex needs to install it.
+    @MainActor
+    static func startInKeyboard(now: Date = Date()) {
+        guard let defaults = KeyboardBridge.sharedDefaults,
+              now.timeIntervalSince1970 - defaults.double(forKey: keyboardStartedKey) >= retryInterval else { return }
+        defaults.set(now.timeIntervalSince1970, forKey: keyboardStartedKey)
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let free = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+        guard !isRemovedByUser,
+              TypingLMModelStore.downloadedArchiveDate() == nil,
+              (free ?? 0) >= TypingLMModelStore.freeSpaceNeeded else { return }
+        let session = keyboardSession
+        session.getAllTasks { tasks in
+            guard tasks.isEmpty else {
+                return TypingLMModelStore.log.notice("keyboard: a download is already under way")
+            }
+            let task = session.downloadTask(with: TypingLMModelStore.release.downloadURL)
+            task.countOfBytesClientExpectsToReceive = TypingLMModelStore.release.bytes
+            task.resume()
+            TypingLMModelStore.recordDownload("downloading")
+            TypingLMModelStore.log.notice("keyboard: started the download")
+        }
+    }
+
+    /// In Hex, woken for the keyboard's session: takes its events, then lets the session go so a
+    /// keyboard can start the next download, and calls `delivered`.
+    static func finishInApp(delivered: @escaping @Sendable () -> Void) {
+        _ = session { session in
+            session.finishTasksAndInvalidate()
+            delivered()
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let log = TypingLMModelStore.log
+        let process = Self.process
+        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            TypingLMModelStore.recordDownload("failed:http\(status)")
+            return log.error("\(process, privacy: .public): download failed with HTTP \(status)")
+        }
+        guard TypingLMModelStore.installed() == nil, !Self.isRemovedByUser else {
+            return log.notice("\(process, privacy: .public): download finished, model installed or removed meanwhile")
+        }
+        let fm = FileManager.default
+        let partial = TypingLMModelStore.partialURL()
+        do {
+            try TypingLMModelStore.prepareRoot()
+            if fm.fileExists(atPath: partial.path) { try fm.removeItem(at: partial) }
+            try fm.moveItem(at: location, to: partial)
+            TypingLMModelStore.recordDownload("stored")
+            log.notice("\(process, privacy: .public): download finished and stored")
+        } catch {
+            log.error("\(process, privacy: .public): could not store the download: \(error, privacy: .public)")
+        }
+    }
+
+    private static var isRemovedByUser: Bool {
+        KeyboardBridge.sharedDefaults?.bool(forKey: TypingLMModelStore.removedByUserKey) == true
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error else { return }
+        TypingLMModelStore.recordDownload("failed:url\((error as NSError).code)")
+        TypingLMModelStore.log.error("\(Self.process, privacy: .public): download failed: \(error, privacy: .public)")
+    }
+
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+        guard let error else { return }
+        TypingLMModelStore.log.error("\(Self.process, privacy: .public): session invalid: \(error, privacy: .public)")
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        eventsDelivered(session)
+    }
+}

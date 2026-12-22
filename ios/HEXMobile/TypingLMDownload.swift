@@ -4,9 +4,9 @@ import Observation
 import SwiftUI
 
 /// Gets Settings › Labs › Smart context autocorrect's typing model onto the iPhone, in the app
-/// only: the keyboard makes no network request and compiles nothing. The release's zip is
-/// downloaded to a `.partial` (resumed from where it stopped), checked for its exact size and
-/// SHA-256 before anything is unpacked (a wrong file is deleted), unpacked with the cleanup
+/// only: the keyboard may start a download (`TypingLMBackgroundDownload`) but compiles
+/// nothing. The release's zip is downloaded to a `.partial` (resumed from where it stopped),
+/// checked for its exact size and SHA-256 before anything is unpacked (a wrong file is deleted), unpacked with the cleanup
 /// model's safe unzip, compiled here, and its tokenizer written as the table the keyboard
 /// maps (`TypingLMTokenizer.compile`). The raw package and the zip go once that is done, and
 /// the folder is marked complete last, so the keyboard never loads half of one.
@@ -31,14 +31,6 @@ nonisolated enum TypingLMInstaller {
 
     /// A model package is a handful of files; anything past these is not the release.
     static let archiveLimits = CleanupV3Archive.Limits(entries: 128, bytes: 256 << 20)
-    /// Free space a download needs: the zip (70 MB), what it unpacks to (79 MB) and the
-    /// compiled copy (72 MB) are all there for a moment, 221 MB, with room to spare.
-    static let freeSpaceNeeded: Int64 = 300_000_000
-
-    static func partialURL(for release: TypingLMModelStore.Release, in root: URL) -> URL {
-        root.appendingPathComponent("\(release.asset).partial", isDirectory: false)
-    }
-
     private static func stagingURL(in root: URL) -> URL {
         root.appendingPathComponent(".\(TypingLMModelStore.folderName).unpacking", isDirectory: true)
     }
@@ -59,14 +51,14 @@ nonisolated enum TypingLMInstaller {
         let target = root.appendingPathComponent(TypingLMModelStore.folderName, isDirectory: true)
         if TypingLMModelStore.installed(in: target, release: release, requiresMarker: true) != nil { return target }
 
-        let partial = partialURL(for: release, in: root)
+        let partial = TypingLMModelStore.partialURL(for: release, in: root)
         if let size = CleanupV3ModelStore.fileSize(of: partial), size > release.bytes {
             try? fm.removeItem(at: partial)
         }
         try await fetch(partial)
         try Task.checkCancellation()
         do {
-            try verify(partial, release: release)
+            try await logged("verify") { try verify(partial, release: release) }
         } catch {
             try? fm.removeItem(at: partial)
             throw error
@@ -77,9 +69,11 @@ nonisolated enum TypingLMInstaller {
         try? fm.removeItem(at: staging)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         do {
-            try CleanupV3Archive.unpack(
-                archive: partial, destination: staging, roots: TypingLMModelStore.archiveEntries, limits: archiveLimits
-            )
+            try await logged("unpack") {
+                try CleanupV3Archive.unpack(
+                    archive: partial, destination: staging, roots: TypingLMModelStore.archiveEntries, limits: archiveLimits
+                )
+            }
             let package = staging.appendingPathComponent(TypingLMModelStore.packageName, isDirectory: true)
             var isFolder: ObjCBool = false
             guard fm.fileExists(atPath: package.path, isDirectory: &isFolder), isFolder.boolValue,
@@ -98,7 +92,7 @@ nonisolated enum TypingLMInstaller {
 
             let compiled: URL
             do {
-                compiled = try await compile(package)
+                compiled = try await logged("compile") { try await compile(package) }
             } catch {
                 throw InstallError.compileFailed(error.localizedDescription)
             }
@@ -122,6 +116,17 @@ nonisolated enum TypingLMInstaller {
         }
     }
 
+    /// Runs one step of an install and logs how long it took, so a test on an iPhone shows
+    /// whether an install fits the time iOS gives Hex when it wakes it in the background.
+    private static func logged<T>(_ step: String, _ work: () async throws -> T) async rethrows -> T {
+        let clock = ContinuousClock()
+        let started = clock.now
+        let result = try await work()
+        let seconds = (clock.now - started) / .milliseconds(1) / 1000
+        TypingLMModelStore.log.notice("install: \(step, privacy: .public) took \(seconds, format: .fixed(precision: 1)) s")
+        return result
+    }
+
     /// The zip must be the release's, byte for byte, before anything in it is read.
     static func verify(_ archive: URL, release: TypingLMModelStore.Release) throws {
         let got = CleanupV3ModelStore.fileSize(of: archive) ?? 0
@@ -138,7 +143,7 @@ nonisolated enum TypingLMInstaller {
     ) -> Int64 {
         let fm = FileManager.default
         let target = root.appendingPathComponent(TypingLMModelStore.folderName, isDirectory: true)
-        let partial = partialURL(for: release, in: root)
+        let partial = TypingLMModelStore.partialURL(for: release, in: root)
         let staging = stagingURL(in: root)
         let freed = KeyboardParakeetDownload.bytesOnDisk(target) + KeyboardParakeetDownload.bytesOnDisk(staging)
             + (CleanupV3ModelStore.fileSize(of: partial) ?? 0)
@@ -267,11 +272,12 @@ private nonisolated final class TypingLMArchiveWriter: NSObject, URLSessionDataD
 }
 
 /// Settings › Labs › Smart context autocorrect's download as the page shows it. Runs in the
-/// app only (never in `HEXKeyboard`): starts by itself on unmetered Wi-Fi (not cellular, a
-/// personal hotspot or Low Data Mode) with `TypingLMInstaller.freeSpaceNeeded` free on iPhones
-/// that pass `TypingLMHardwareGate.isEligible()`, pauses if the iPhone leaves Wi-Fi, and stops
-/// until asked again when cancelled (for this session) or removed (`removedByUserKey`). Tapping
-/// Download is the go-ahead for any connection.
+/// app only (never in `HEXKeyboard`): installs a download the keyboard left on any connection,
+/// and starts by itself on unmetered Wi-Fi (not cellular, a personal hotspot or Low Data Mode)
+/// with `TypingLMModelStore.freeSpaceNeeded` free on iPhones that pass
+/// `TypingLMHardwareGate.isEligible()`, pauses if the iPhone leaves Wi-Fi, and stops until
+/// asked again when cancelled (for this session) or removed
+/// (`TypingLMModelStore.removedByUserKey`). Tapping Download is the go-ahead for any connection.
 @MainActor
 @Observable
 final class TypingLMDownload {
@@ -281,9 +287,6 @@ final class TypingLMDownload {
     ) async throws -> Void
 
     static let shared = TypingLMDownload()
-    /// Persisted when the user taps Remove so the model is not re-downloaded automatically until
-    /// they tap Download, Try again, or switch Smart context autocorrect back on.
-    static let removedByUserKey = "experiments.smartContextAutocorrect.removed"
 
     enum State: Equatable {
         case idle
@@ -357,7 +360,7 @@ final class TypingLMDownload {
     }
 
     var isRemovedByUser: Bool {
-        defaults?.bool(forKey: Self.removedByUserKey) ?? false
+        defaults?.bool(forKey: TypingLMModelStore.removedByUserKey) ?? false
     }
 
     /// What the model takes on the iPhone now.
@@ -368,7 +371,8 @@ final class TypingLMDownload {
 
     /// Starts the typing model download automatically on launch/foreground when the switch is on,
     /// the iPhone is eligible, the model is absent, the user has not cancelled or removed it, the
-    /// connection is unmetered Wi-Fi, and at least `TypingLMInstaller.freeSpaceNeeded` is free.
+    /// connection is unmetered Wi-Fi (any connection for a download already stored), and at
+    /// least `TypingLMModelStore.freeSpaceNeeded` is free.
     /// Tight disk space and transient automatic failures stay quietly at `.idle` ("Not downloaded").
     func startAutomaticallyIfNeeded() {
         guard mayAutoDownloadInProcess() else { return }
@@ -383,15 +387,22 @@ final class TypingLMDownload {
             return
         }
         watch()
-        guard network.isUnmetered == true else { return }
+        guard network.isUnmetered == true || TypingLMModelStore.downloadedArchiveDate() != nil else { return }
         beginDownload(automatic: true)
+    }
+
+    /// Hex was woken for the keyboard's download (`TypingLMBackgroundDownload`): installs what
+    /// it left as `startAutomaticallyIfNeeded` would, and returns once that has run.
+    func installKeyboardDownload() async {
+        startAutomaticallyIfNeeded()
+        await task?.value
     }
 
     /// The switch was turned on: the keyboard may try a load it had set aside again, and the
     /// model downloads by itself on unmetered Wi-Fi.
     func switchTurnedOn() {
         defaults?.removeObject(forKey: KeyboardNeuralLM.loadingKey)
-        defaults?.removeObject(forKey: Self.removedByUserKey)
+        defaults?.removeObject(forKey: TypingLMModelStore.removedByUserKey)
         suppressedForSession = false
         if case .failed = state { state = .idle }
         startAutomaticallyIfNeeded()
@@ -408,15 +419,15 @@ final class TypingLMDownload {
     /// Download, tapped by the user: clears prior cancel/remove guards and runs on any connection.
     func start() {
         suppressedForSession = false
-        defaults?.removeObject(forKey: Self.removedByUserKey)
+        defaults?.removeObject(forKey: TypingLMModelStore.removedByUserKey)
         beginDownload(automatic: false)
     }
 
     private func beginDownload(automatic: Bool) {
         guard task == nil, !isInstalled, isEligible else { return }
-        if let free = freeBytesCheck(), free < TypingLMInstaller.freeSpaceNeeded {
+        if let free = freeBytesCheck(), free < TypingLMModelStore.freeSpaceNeeded {
             if !automatic {
-                let needed = KeyboardParakeetDownload.format(TypingLMInstaller.freeSpaceNeeded)
+                let needed = KeyboardParakeetDownload.format(TypingLMModelStore.freeSpaceNeeded)
                 state = .failed(String(localized: "Free up \(needed) to download the typing model."))
             }
             return
@@ -436,16 +447,19 @@ final class TypingLMDownload {
             do {
                 try await install(onProgress, onPreparing)
                 guard !Task.isCancelled else { return }
-                await self?.finish(.idle, generation: generation)
+                await self?.finish(.idle, generation: generation, download: nil)
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
-                print("typing model: install stopped: \(error)")
-                var isNetworkError = error is URLError
-                if case TypingLMInstaller.InstallError.badStatus = error { isNetworkError = true }
+                TypingLMModelStore.log.error("install stopped: \(error, privacy: .public)")
+                let download = switch error {
+                case let error as URLError: "failed:url\(error.errorCode)"
+                case TypingLMInstaller.InstallError.badStatus(let status): "failed:http\(status)"
+                default: "failed:install"
+                }
                 let next: State = automatic
                     ? .idle
-                    : .failed(isNetworkError ? TypingLMDownload.downloadFailed : TypingLMDownload.prepareFailed)
-                await self?.finish(next, generation: generation)
+                    : .failed(download == "failed:install" ? TypingLMDownload.prepareFailed : TypingLMDownload.downloadFailed)
+                await self?.finish(next, generation: generation, download: download)
             }
         }
     }
@@ -480,11 +494,11 @@ final class TypingLMDownload {
     }
 
     /// Off Wi-Fi, an automatic download stops (resuming from `.partial` back on Wi-Fi) without
-    /// treating it as a user cancellation.
+    /// treating it as a user cancellation; installing one already downloaded goes on.
     private func networkChanged(_ unmetered: Bool) {
         if unmetered {
             startAutomaticallyIfNeeded()
-        } else if task != nil, startedAutomatically {
+        } else if task != nil, startedAutomatically, TypingLMModelStore.downloadedArchiveDate() == nil {
             stopTask()
         }
     }
@@ -506,8 +520,11 @@ final class TypingLMDownload {
         }
     }
 
-    private func finish(_ next: State, generation: Int) {
+    /// `download`: how it went, for the keyboard's memory reports
+    /// (`TypingLMModelStore.downloadStateKey`); nil once installed.
+    private func finish(_ next: State, generation: Int, download: String?) {
         guard generation == runGeneration else { return }
+        defaults?.set(download, forKey: TypingLMModelStore.downloadStateKey)
         task = nil
         startedAutomatically = false
         state = next
@@ -516,7 +533,8 @@ final class TypingLMDownload {
         defaults?.removeObject(forKey: KeyboardNeuralLM.loadingKey)
     }
 
-    private func stopTask() {
+    /// Stops a download or install without holding the next one back.
+    func stopTask() {
         runGeneration += 1
         guard let running = task else { return }
         task = nil
@@ -540,10 +558,11 @@ final class TypingLMDownload {
     /// user taps Download or switches Smart context autocorrect back on. Returns the bytes freed.
     @discardableResult
     func removeDownload() -> Int64 {
-        defaults?.set(true, forKey: Self.removedByUserKey)
+        defaults?.set(true, forKey: TypingLMModelStore.removedByUserKey)
         suppressedForSession = true
         stopTask()
         let freed = removeRunner()
+        defaults?.removeObject(forKey: TypingLMModelStore.downloadStateKey)
         state = .idle
         revision += 1
         return freed

@@ -108,8 +108,8 @@ final class SettingsHierarchyTests: XCTestCase {
         XCTAssertEqual(release.bytes, 69_548_524)
         XCTAssertEqual(release.sha256.count, 64)
         // Room for the zip, what it unpacks to and the compiled copy at once.
-        XCTAssertGreaterThanOrEqual(TypingLMInstaller.freeSpaceNeeded, 300_000_000)
-        XCTAssertGreaterThan(TypingLMInstaller.freeSpaceNeeded, 3 * release.bytes)
+        XCTAssertGreaterThanOrEqual(TypingLMModelStore.freeSpaceNeeded, 300_000_000)
+        XCTAssertGreaterThan(TypingLMModelStore.freeSpaceNeeded, 3 * release.bytes)
         XCTAssertTrue(release.compiledName.hasSuffix(".mlmodelc"))
         XCTAssertEqual(TypingLMModelStore.archiveEntries, ["HexTypingLM.mlpackage", "tokenizer.json", "metadata.json", "LICENSES.md"])
     }
@@ -128,7 +128,7 @@ final class SettingsHierarchyTests: XCTestCase {
             network: SpeechModelDownloadNetwork,
             eligible: Bool = true,
             installed: Bool = false,
-            freeBytes: Int64? = TypingLMInstaller.freeSpaceNeeded
+            freeBytes: Int64? = TypingLMModelStore.freeSpaceNeeded
         ) -> TypingLMDownload {
             TypingLMDownload(
                 defaults: defaults,
@@ -154,7 +154,7 @@ final class SettingsHierarchyTests: XCTestCase {
         XCTAssertEqual(installed.state, .idle)
 
         // Tight disk space (< 300 MB) stays quietly at .idle for auto, fails loudly for manual start.
-        let tight = makeDownloader(network: wifi, freeBytes: TypingLMInstaller.freeSpaceNeeded - 1)
+        let tight = makeDownloader(network: wifi, freeBytes: TypingLMModelStore.freeSpaceNeeded - 1)
         tight.startAutomaticallyIfNeeded()
         XCTAssertEqual(tight.state, .idle)
         tight.start()
@@ -195,14 +195,14 @@ final class SettingsHierarchyTests: XCTestCase {
 
         // Manual Remove persists across instances until Download or re-enabling the switch.
         XCTAssertEqual(dl.removeDownload(), 72_000_000)
-        XCTAssertTrue(defaults.bool(forKey: TypingLMDownload.removedByUserKey))
+        XCTAssertTrue(defaults.bool(forKey: TypingLMModelStore.removedByUserKey))
         let nextLaunch = makeDownloader(network: wifi)
         defer { nextLaunch.cancel() }
         nextLaunch.startAutomaticallyIfNeeded()
         XCTAssertEqual(nextLaunch.state, .idle, "Remove prevents auto re-download across launches")
 
         nextLaunch.switchTurnedOn()
-        XCTAssertFalse(defaults.bool(forKey: TypingLMDownload.removedByUserKey))
+        XCTAssertFalse(defaults.bool(forKey: TypingLMModelStore.removedByUserKey))
         XCTAssertEqual(nextLaunch.state, .downloading(0), "re-enabling switch clears Remove guard")
         nextLaunch.switchTurnedOff()
         XCTAssertEqual(nextLaunch.state, .idle)
@@ -210,9 +210,36 @@ final class SettingsHierarchyTests: XCTestCase {
         // Manual Download also clears Remove guard.
         _ = nextLaunch.removeDownload()
         nextLaunch.start()
-        XCTAssertFalse(defaults.bool(forKey: TypingLMDownload.removedByUserKey))
+        XCTAssertFalse(defaults.bool(forKey: TypingLMModelStore.removedByUserKey))
         XCTAssertEqual(nextLaunch.state, .downloading(0))
         nextLaunch.cancel()
+    }
+
+    @MainActor
+    func testTypingLMDownloadInstallsTheKeyboardsDownloadOffWiFi() throws {
+        let archive = TypingLMModelStore.partialURL()
+        try TypingLMModelStore.prepareRoot()
+        XCTAssertTrue(FileManager.default.createFile(atPath: archive.path, contents: nil))
+        defer { try? FileManager.default.removeItem(at: archive) }
+        let handle = try FileHandle(forWritingTo: archive)
+        try handle.truncate(atOffset: UInt64(TypingLMModelStore.release.bytes - 1))
+        XCTAssertNil(TypingLMModelStore.downloadedArchiveDate(), "a download still under way waits for Wi-Fi")
+        try handle.truncate(atOffset: UInt64(TypingLMModelStore.release.bytes))
+        try handle.close()
+        XCTAssertNotNil(TypingLMModelStore.downloadedArchiveDate())
+
+        let download = TypingLMDownload(
+            defaults: defaults,
+            network: SpeechModelDownloadNetwork(defaults: defaults, isUnmetered: false, watchesConnection: false),
+            keyboardLimit: { TypingLMBudget.requiredLimit },
+            isInstalled: { false },
+            freeBytes: { TypingLMModelStore.freeSpaceNeeded },
+            mayAutoDownloadInProcess: { true },
+            install: { _, _ in try await Task.sleep(for: .seconds(30)) }
+        )
+        defer { download.cancel() }
+        download.startAutomaticallyIfNeeded()
+        XCTAssertEqual(download.state, .downloading(0))
     }
     // MARK: - What's new
 

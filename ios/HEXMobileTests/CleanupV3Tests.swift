@@ -797,7 +797,7 @@ final class CleanupV3Tests: XCTestCase {
         let pinned = release(zip)
         let root = scratch.appendingPathComponent("models", isDirectory: true)
         let target = root.appendingPathComponent(TypingLMModelStore.folderName, isDirectory: true)
-        let partial = TypingLMInstaller.partialURL(for: pinned, in: root)
+        let partial = TypingLMModelStore.partialURL(for: pinned, in: root)
         var compiles = 0
         let compile: (URL) async throws -> URL = { package in
             compiles += 1
@@ -831,7 +831,7 @@ final class CleanupV3Tests: XCTestCase {
         } catch let error as TypingLMInstaller.InstallError {
             XCTAssertEqual(error, .checksumMismatch)
         }
-        XCTAssertFalse(fm.fileExists(atPath: TypingLMInstaller.partialURL(for: other, in: root).path))
+        XCTAssertFalse(fm.fileExists(atPath: TypingLMModelStore.partialURL(for: other, in: root).path))
         assertNothingInstalled("wrong digest")
 
         // 3. A zip with anything beside the release's four entries unpacks nothing.

@@ -20,8 +20,8 @@ is downloaded on demand by the host app (`CleanupV3ModelStore`, release
 `HEX.app` nor `HEXKeyboard.appex` bundles its weights.
 
 Labs › Smart context autocorrect's typing model (`HexTypingLM.mlpackage`) is downloaded
-on demand by the host app too (`TypingLMModelStore`, release `ios-typing-lm-v1`), compiled
-there, and kept in the App Group's `Application Support/models/typing-lm-v1/` for the
+on demand by the host app or the keyboard (`TypingLMModelStore`, release `ios-typing-lm-v1`),
+compiled in the host app, and kept in the App Group's `Application Support/models/typing-lm-v1/` for the
 keyboard to load; neither target bundles its weights. The simulator and the tests have no
 download: `HEX_TYPING_LM_DIR` (a debug build only) names a folder to load from instead,
 holding a compiled `HexTypingLM.mlmodelc`, the release's `tokenizer.json` and

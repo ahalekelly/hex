@@ -1,0 +1,45 @@
+import UIKit
+
+@MainActor
+final class HexAppDelegate: NSObject, UIApplicationDelegate {
+    private var installing = UIBackgroundTaskIdentifier.invalid
+    private var eventsHandled: (() -> Void)?
+
+    /// iOS launches or wakes Hex in the background when the typing model download the keyboard
+    /// started (`TypingLMBackgroundDownload`) finishes while the keyboard isn't running. Hex
+    /// installs it in the time iOS gives (about 30 seconds, not promised); an install cut short
+    /// starts over from the stored zip when Hex next opens.
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        let log = TypingLMModelStore.log
+        log.notice("app: woken for \(identifier, privacy: .public)")
+        let clock = ContinuousClock()
+        let started = clock.now
+        let elapsed: @Sendable () -> Double = { (clock.now - started) / .milliseconds(1) / 1000 }
+        eventsHandled = completionHandler
+        installing = application.beginBackgroundTask(withName: "typing-model-install") {
+            log.notice("app: background time ran out after \(elapsed(), format: .fixed(precision: 1)) s")
+            TypingLMDownload.shared.stopTask()
+            self.finish()
+        }
+        TypingLMBackgroundDownload.finishInApp {
+            Task { @MainActor in
+                await TypingLMDownload.shared.installKeyboardDownload()
+                let installed = TypingLMDownload.shared.isInstalled
+                log.notice("app: done after \(elapsed(), format: .fixed(precision: 1)) s, model installed: \(installed)")
+                self.finish()
+            }
+        }
+    }
+
+    private func finish() {
+        eventsHandled?()
+        eventsHandled = nil
+        guard installing != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(installing)
+        installing = .invalid
+    }
+}
