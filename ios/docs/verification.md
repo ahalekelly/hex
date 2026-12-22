@@ -65,12 +65,11 @@ What the simulator proves and what only a physical iPhone can.
   from 83 to 73 of 2,131 words in English (the first 300 sentences), 100 to 93 of 1,350 in
   Spanish, 80 to 77 of 1,368 in German and 125 to 119 of 1,365 in French (the first 200
   each), with the clean sets unchanged in all four; with the switch off every output is
-  the build before it's. The keyboard's background download, in the simulator: the keyboard
-  started it on its own; kept open, it took the finished zip itself and Hex installed it on
-  its next open; with Hex and the keyboard killed mid-download, iOS launched Hex in the
-  background, which installed the model 3 s after waking. **Requires a physical iPhone:**
-  whether iOS wakes Hex there too and how long the install takes in its background time,
-  that the model runs on the Neural Engine there and how long a word boundary takes, the first load's rise inside the
+  the build before it's. The keyboard's background download on an iPhone 16 Pro (Wi-Fi
+  at home): the zip took 8 s, so a keyboard shown for 5 s took it itself; with the
+  keyboard ended after 1.5 s, iOS woke Hex 40 to 55 s later, also after Hex was swiped
+  away, and Hex installed the model in 0.7 to 2.5 s (verify, unpack and compile each
+  under 0.6 s). **Requires a physical iPhone:** that the model runs on the Neural Engine there and how long a word boundary takes, the first load's rise inside the
   keyboard's limit, what iOS does on a memory warning with both models loaded, and the
   download over a real connection. The keyboard's probe log says each time it loads the
   model or why it didn't, with its limit, footprint and room.
