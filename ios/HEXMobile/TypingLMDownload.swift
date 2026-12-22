@@ -110,8 +110,8 @@ nonisolated enum TypingLMInstaller {
         } catch {
             try? fm.removeItem(at: staging)
             // A zip that verified but would not unpack or compile is no use kept; one a
-            // cancel interrupted is still good.
-            if !(error is CancellationError) { try? fm.removeItem(at: partial) }
+            // cancel interrupted is still good, whatever error the interrupted step threw.
+            if !Task.isCancelled { try? fm.removeItem(at: partial) }
             throw error
         }
     }
@@ -301,6 +301,9 @@ final class TypingLMDownload {
     /// Bumped when what is on the iPhone changed, so the page reads it again.
     private(set) var revision = 0
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The last install stopped. Unpacking and compiling don't stop at once, so the next
+    /// install waits for it to let go of the zip and the staging folder.
+    @ObservationIgnored private var stopped: Task<Void, Never>?
     @ObservationIgnored private var runGeneration = 0
     @ObservationIgnored private var startedAutomatically = false
     /// Set when the user cancels or turns the switch off in this session.
@@ -312,6 +315,7 @@ final class TypingLMDownload {
     @ObservationIgnored private let keyboardLimitCheck: () -> Int?
     @ObservationIgnored private let isInstalledCheck: () -> Bool
     @ObservationIgnored private let freeBytesCheck: () -> Int64?
+    @ObservationIgnored private let hasStoredDownload: () -> Bool
     @ObservationIgnored private let mayAutoDownloadInProcess: () -> Bool
     @ObservationIgnored private let installRunner: InstallRunner
     @ObservationIgnored private let removeRunner: () -> Int64
@@ -322,6 +326,7 @@ final class TypingLMDownload {
         keyboardLimit: @escaping () -> Int? = { TypingLMHardwareGate.keyboardLimit },
         isInstalled: @escaping () -> Bool = { TypingLMModelStore.installed() != nil },
         freeBytes: @escaping () -> Int64? = { KeyboardParakeetDownload.freeBytes() },
+        hasStoredDownload: @escaping () -> Bool = { TypingLMModelStore.downloadedArchiveDate() != nil },
         mayAutoDownloadInProcess: @escaping () -> Bool = {
             !ProcessInfo.processInfo.arguments.contains("--snap-state")
                 && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -341,6 +346,7 @@ final class TypingLMDownload {
         self.keyboardLimitCheck = keyboardLimit
         self.isInstalledCheck = isInstalled
         self.freeBytesCheck = freeBytes
+        self.hasStoredDownload = hasStoredDownload
         self.mayAutoDownloadInProcess = mayAutoDownloadInProcess
         self.installRunner = install
         self.removeRunner = remove
@@ -387,13 +393,15 @@ final class TypingLMDownload {
             return
         }
         watch()
-        guard network.isUnmetered == true || TypingLMModelStore.downloadedArchiveDate() != nil else { return }
+        guard network.isUnmetered == true || hasStoredDownload() else { return }
         beginDownload(automatic: true)
     }
 
     /// Hex was woken for the keyboard's download (`TypingLMBackgroundDownload`): installs what
-    /// it left as `startAutomaticallyIfNeeded` would, and returns once that has run.
+    /// it stored as `startAutomaticallyIfNeeded` would, and returns once that has run. Without
+    /// one it downloads nothing, which iOS would suspend.
     func installKeyboardDownload() async {
+        guard hasStoredDownload() else { return }
         startAutomaticallyIfNeeded()
         await task?.value
     }
@@ -437,6 +445,7 @@ final class TypingLMDownload {
         runGeneration += 1
         let generation = runGeneration
         let install = installRunner
+        let stopped = stopped
         state = .downloading(0)
         let onProgress: @Sendable (Double) -> Void = { [weak self] share in
             Task { @MainActor [weak self] in self?.show(.downloading(share), generation: generation) }
@@ -445,6 +454,7 @@ final class TypingLMDownload {
             Task { @MainActor [weak self] in self?.show(.preparing, generation: generation) }
         }
         task = Task.detached(priority: .utility) { [weak self] in
+            await stopped?.value
             do {
                 try await install(onProgress, onPreparing)
                 guard !Task.isCancelled else { return }
@@ -499,7 +509,7 @@ final class TypingLMDownload {
     private func networkChanged(_ unmetered: Bool) {
         if unmetered {
             startAutomaticallyIfNeeded()
-        } else if task != nil, startedAutomatically, TypingLMModelStore.downloadedArchiveDate() == nil {
+        } else if task != nil, startedAutomatically, !hasStoredDownload() {
             stopTask()
         }
     }
@@ -540,6 +550,7 @@ final class TypingLMDownload {
         runGeneration += 1
         guard let running = task else { return }
         task = nil
+        stopped = running
         startedAutomatically = false
         running.cancel()
         state = .idle

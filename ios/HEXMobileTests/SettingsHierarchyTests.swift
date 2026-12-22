@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UIKit
 import XCTest
 @testable import HEX
@@ -216,24 +217,14 @@ final class SettingsHierarchyTests: XCTestCase {
     }
 
     @MainActor
-    func testTypingLMDownloadInstallsTheKeyboardsDownloadOffWiFi() throws {
-        let archive = TypingLMModelStore.partialURL()
-        try TypingLMModelStore.prepareRoot()
-        XCTAssertTrue(FileManager.default.createFile(atPath: archive.path, contents: nil))
-        defer { try? FileManager.default.removeItem(at: archive) }
-        let handle = try FileHandle(forWritingTo: archive)
-        try handle.truncate(atOffset: UInt64(TypingLMModelStore.release.bytes - 1))
-        XCTAssertNil(TypingLMModelStore.downloadedArchiveDate(), "a download still under way waits for Wi-Fi")
-        try handle.truncate(atOffset: UInt64(TypingLMModelStore.release.bytes))
-        try handle.close()
-        XCTAssertNotNil(TypingLMModelStore.downloadedArchiveDate())
-
+    func testTypingLMDownloadInstallsTheKeyboardsDownloadOffWiFi() {
         let download = TypingLMDownload(
             defaults: defaults,
             network: SpeechModelDownloadNetwork(defaults: defaults, isUnmetered: false, watchesConnection: false),
             keyboardLimit: { TypingLMBudget.requiredLimit },
             isInstalled: { false },
             freeBytes: { TypingLMModelStore.freeSpaceNeeded },
+            hasStoredDownload: { true },
             mayAutoDownloadInProcess: { true },
             install: { _, _ in try await Task.sleep(for: .seconds(30)) }
         )
@@ -241,6 +232,41 @@ final class SettingsHierarchyTests: XCTestCase {
         download.startAutomaticallyIfNeeded()
         XCTAssertEqual(download.state, .downloading(0))
     }
+
+    /// Unpacking and compiling don't stop when cancelled; the next install must not share the
+    /// zip and staging folder with one still running.
+    @MainActor
+    func testTypingLMDownloadWaitsForAStoppedInstallToLetGo() async {
+        let compiling = UncancellableGate()
+        let (starts, started) = AsyncStream.makeStream(of: Int.self)
+        let runs = OSAllocatedUnfairLock(initialState: 0)
+        let download = TypingLMDownload(
+            defaults: defaults,
+            network: SpeechModelDownloadNetwork(defaults: defaults, isUnmetered: true, watchesConnection: false),
+            keyboardLimit: { TypingLMBudget.requiredLimit },
+            isInstalled: { false },
+            freeBytes: { TypingLMModelStore.freeSpaceNeeded },
+            mayAutoDownloadInProcess: { true },
+            install: { _, _ in
+                let run = runs.withLock { $0 += 1; return $0 }
+                started.yield(run)
+                if run == 1 { await compiling.wait() }
+            }
+        )
+        var iterator = starts.makeAsyncIterator()
+        download.start()
+        let first = await iterator.next()
+        XCTAssertEqual(first, 1)
+        download.cancel()
+        download.start()
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(runs.withLock { $0 }, 1, "the second install waits for the first")
+        compiling.open()
+        let second = await iterator.next()
+        XCTAssertEqual(second, 2)
+        download.cancel()
+    }
+
     // MARK: - What's new
 
     private func list(_ version: String) -> WhatsNewRelease {
@@ -359,5 +385,32 @@ final class SettingsHierarchyTests: XCTestCase {
             HexLinks.appStoreReview.absoluteString,
             "itms-apps://itunes.apple.com/app/id6836837368?action=write-review"
         )
+    }
+}
+
+/// A wait that, like a compile under way, ignores cancellation.
+private final class UncancellableGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock {
+                if isOpen { return true }
+                waiting = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let continuation: CheckedContinuation<Void, Never>? = lock.withLock {
+            isOpen = true
+            defer { waiting = nil }
+            return waiting
+        }
+        continuation?.resume()
     }
 }
