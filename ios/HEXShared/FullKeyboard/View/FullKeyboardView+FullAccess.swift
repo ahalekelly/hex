@@ -150,6 +150,7 @@ extension FullKeyboardView {
               engine.target.isSecureTextEntry != true, engine.target.textContentType != .oneTimeCode,
               TypingLMHardwareGate.isEligible(), FullKeyboardSettings().smartContextAutocorrect,
               TypingLMBackgroundDownload.waitsForHex(onWiFi: onWiFi) else { return }
+        TypingLMModelStore.log.notice("keyboard: asks to open Hex")
         showsTypingModelNotice = true
         refreshStrip()
     }
@@ -160,6 +161,7 @@ extension FullKeyboardView {
 
     func openHexForModel() {
         guard showsModelNotice else {
+            TypingLMModelStore.log.notice("keyboard: opens Hex for the model")
             hideModelNotice()
             return model.onOpenURL?(KeyboardLaunchRequest.smartContextSettings.url) ?? ()
         }
