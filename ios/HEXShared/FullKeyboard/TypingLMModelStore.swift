@@ -57,7 +57,8 @@ nonisolated enum TypingLMModelStore {
 
     /// In the App Group: how the last download went while the model isn't installed, for the
     /// keyboard's memory reports: "downloading", "stored" (waiting for Hex to install it), or
-    /// "failed:" with the HTTP status ("http404"), the URL error code ("url-1009") or "install".
+    /// "failed:" with the HTTP status ("http404"), the URL error code ("url-1009"), "size" (a
+    /// response that isn't the release, such as a captive portal's page) or "install".
     static let downloadStateKey = "experiments.smartContextAutocorrect.download"
 
     static func recordDownload(_ state: String?) {
