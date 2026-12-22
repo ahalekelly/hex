@@ -1,10 +1,11 @@
 import Foundation
+import os
 
 /// Settings › Labs › Smart context autocorrect's typing model: one multilingual language model
 /// that reads the sentence before the word being typed. Hex downloads it as one pinned release
-/// asset and gets it ready (`TypingLMDownload`, in the app only: the keyboard makes no network
-/// requests and compiles nothing); the keyboard loads what is in the App Group
-/// (`KeyboardNeuralLM`) and types exactly as before whenever it isn't there.
+/// asset and gets it ready (`TypingLMDownload`; the keyboard may start the download,
+/// `TypingLMBackgroundDownload`, but compiles nothing); the keyboard loads what is in the App
+/// Group (`KeyboardNeuralLM`) and types exactly as before whenever it isn't there.
 nonisolated enum TypingLMModelStore {
     /// The release asset Hex downloads, pinned by size and SHA-256.
     struct Release: Equatable, Sendable {
@@ -50,6 +51,22 @@ nonisolated enum TypingLMModelStore {
     /// Written last, holding the release's digest: the keyboard loads only a marked folder.
     static let completeMarker = ".complete"
 
+    /// Persisted when the user taps Remove so neither Hex nor the keyboard downloads the model
+    /// by itself until they tap Download, Try again, or switch Smart context autocorrect back on.
+    static let removedByUserKey = "experiments.smartContextAutocorrect.removed"
+
+    /// In the App Group: how the last download went while the model isn't installed, for the
+    /// keyboard's memory reports: "downloading", "stored" (waiting for Hex to install it), or
+    /// "failed:" with the HTTP status ("http404"), the URL error code ("url-1009") or "install".
+    static let downloadStateKey = "experiments.smartContextAutocorrect.download"
+
+    static func recordDownload(_ state: String?) {
+        KeyboardBridge.sharedDefaults?.set(state, forKey: downloadStateKey)
+    }
+
+    /// The download, in every build's system log.
+    static let log = Logger(subsystem: "akelly.hex.mobile", category: "typing-model")
+
     /// What the release's zip holds at its top level, and nothing else.
     static let archiveEntries = [packageName, tokenizerName, metadataName, licensesName]
 
@@ -77,6 +94,22 @@ nonisolated enum TypingLMModelStore {
     static var directory: URL {
         overrideDirectory ?? modelsRoot.appendingPathComponent(folderName, isDirectory: true)
     }
+
+    /// Where a download of `release`'s zip goes, resumed from where it stopped.
+    static func partialURL(for release: Release = release, in root: URL = modelsRoot) -> URL {
+        root.appendingPathComponent("\(release.asset).partial", isDirectory: false)
+    }
+
+    /// When a whole download that waits to be installed was stored; nil without one.
+    static func downloadedArchiveDate() -> Date? {
+        guard let values = try? partialURL().resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              values.fileSize.map(Int64.init) == release.bytes else { return nil }
+        return values.contentModificationDate
+    }
+
+    /// Free space a download needs: the zip (70 MB), what it unpacks to (79 MB) and the
+    /// compiled copy (72 MB) are all there for a moment, 221 MB, with room to spare.
+    static let freeSpaceNeeded: Int64 = 300_000_000
 
     /// Creates `root`, out of backups (the model downloads again).
     static func prepareRoot(_ root: URL = modelsRoot) throws {
