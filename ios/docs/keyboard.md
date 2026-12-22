@@ -525,10 +525,18 @@ or no answer ready yet, the keyboard types exactly as before: everything below s
 `AutocorrectEngine.typingLM` (nil without the switch) and a snapshot or an answer that may
 not be there.
 
-- **The download (the app only, `TypingLMDownload`):** while the switch is on Hex downloads one
-  release asset from Hex's GitHub Releases, pinned by size and SHA-256
-  (`TypingLMModelStore.release`), by itself on Wi-Fi with room on the iPhone, and anywhere
-  else from the row's Download button. `TypingLMInstaller` checks the size and digest before
+- **The download (`TypingLMDownload`, `TypingLMBackgroundDownload`):** while the switch is on,
+  one release asset from Hex's GitHub Releases, pinned by size and SHA-256
+  (`TypingLMModelStore.release`), downloads by itself on Wi-Fi: in Hex with room on the
+  iPhone, and from the keyboard, at most once a day while the model is missing, on a
+  background `URLSession` that iOS carries on after the keyboard closes (or ends after 7
+  days without Wi-Fi), so an iPhone whose owner never opens Hex gets it too.
+  The row's Download button downloads in Hex on any connection. iOS hands a finished
+  background download to the keyboard if it is still running, otherwise it launches Hex in
+  the background (`HexAppDelegate`); either stores the zip, and Hex installs it right away
+  when woken (in about 30 seconds iOS doesn't promise) or when it next opens, on any
+  connection. iOS doesn't wake an app the user swiped away or one with Background App
+  Refresh off. `TypingLMInstaller` checks the size and digest before
   it reads the zip (a wrong file is deleted), unpacks only the release's four entries
   (`HexTypingLM.mlpackage`, `tokenizer.json`, `metadata.json`, `LICENSES.md`) with the
   cleanup model's safe unzip, compiles the package in the app, writes the tokenizer as the
@@ -536,8 +544,11 @@ not be there.
   parses the 3.4 MB JSON), deletes the package and the zip, and marks the folder complete
   last (`Application Support/models/typing-lm-v1/.complete` in the App Group, holding the
   release's digest). Turning the switch off stops a download and keeps what is on the
-  iPhone; Remove, under the switch while the model is there, deletes it. Hex Keyboard makes
-  no network request and compiles no package.
+  iPhone; Remove, under the switch while the model is there, deletes it, and neither Hex nor
+  the keyboard downloads it again by itself. Hex Keyboard verifies, unpacks and compiles
+  nothing: that would not fit its memory. Every build logs each step, with the time it took,
+  to the system log (subsystem `akelly.hex.mobile`, category
+  `typing-model`).
 - **In the keyboard (`KeyboardNeuralLM`):** loads only a folder marked complete for this
   build's release, with `.cpuAndNeuralEngine` (never the GPU, whose copy would count against
   the keyboard), on its own serial queue (`anomaly.hex.keyboard-neural-lm`), after the keys

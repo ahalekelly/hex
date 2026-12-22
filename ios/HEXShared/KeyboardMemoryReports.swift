@@ -56,9 +56,8 @@ nonisolated struct KeyboardMemoryReports {
         /// fragmentation only the second.
         var heapUsed: Int
         var heapReserved: Int
-        /// Smart context autocorrect's model: "off" with its switch off, else
-        /// `KeyboardNeuralLM.Status.logName`, which says why it isn't loaded. Nil until the
-        /// keyboard's first look.
+        /// Smart context autocorrect's model (`typingModelState`). Nil until the keyboard's
+        /// first look.
         var typingModel: String?
         /// The kernel's counts of kinds of memory in the footprint. They overlap (purgeable memory
         /// in use is also anonymous), so only `regions` adds up to it.
@@ -121,7 +120,7 @@ nonisolated struct KeyboardMemoryReports {
                 // A peak can come from what began since the last look, so its sample gets both.
                 DispatchQueue.main.async {
                     let now = look()
-                    let model = FullKeyboardSettings().smartContextAutocorrect ? KeyboardNeuralLM.shared.status.logName : "off"
+                    let model = KeyboardMemoryReports.typingModelState()
                     queue.async {
                         guard !timer.isCancelled else { return }
                         activity = now
@@ -142,6 +141,17 @@ nonisolated struct KeyboardMemoryReports {
                 activity = []
             }
         }
+    }
+
+    /// "off" with its switch off; while the model isn't installed, how its download went
+    /// (`TypingLMModelStore.downloadStateKey`, else "notInstalled"); otherwise
+    /// `KeyboardNeuralLM.Status.logName`, which says why an installed model isn't loaded.
+    @MainActor
+    private static func typingModelState() -> String {
+        guard FullKeyboardSettings().smartContextAutocorrect else { return "off" }
+        let status = KeyboardNeuralLM.shared.status
+        guard status == .unavailable(.notInstalled) else { return status.logName }
+        return KeyboardBridge.sharedDefaults?.string(forKey: TypingLMModelStore.downloadStateKey) ?? status.logName
     }
 
     /// Call just before the typing model is let go, which the sample waits for.
