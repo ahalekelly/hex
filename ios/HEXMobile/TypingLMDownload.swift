@@ -406,12 +406,14 @@ final class TypingLMDownload {
         await task?.value
     }
 
-    /// The switch was turned on: the keyboard may try a load it had set aside again, and the
-    /// model downloads by itself on unmetered Wi-Fi.
+    /// The switch was turned on: the keyboard may try a load it had set aside again, starts its
+    /// download the next time it shows without waiting out the day, and the model downloads by
+    /// itself on unmetered Wi-Fi.
     func switchTurnedOn() {
         defaults?.removeObject(forKey: KeyboardNeuralLM.loadingKey)
         defaults?.removeObject(forKey: TypingLMModelStore.removedByUserKey)
         defaults?.removeObject(forKey: TypingLMBackgroundDownload.keyboardTryingSinceKey)
+        defaults?.removeObject(forKey: TypingLMBackgroundDownload.keyboardStartedKey)
         suppressedForSession = false
         if case .failed = state { state = .idle }
         startAutomaticallyIfNeeded()
