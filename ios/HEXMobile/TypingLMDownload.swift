@@ -403,6 +403,7 @@ final class TypingLMDownload {
     func switchTurnedOn() {
         defaults?.removeObject(forKey: KeyboardNeuralLM.loadingKey)
         defaults?.removeObject(forKey: TypingLMModelStore.removedByUserKey)
+        defaults?.removeObject(forKey: TypingLMBackgroundDownload.keyboardTryingSinceKey)
         suppressedForSession = false
         if case .failed = state { state = .idle }
         startAutomaticallyIfNeeded()
@@ -525,6 +526,7 @@ final class TypingLMDownload {
     private func finish(_ next: State, generation: Int, download: String?) {
         guard generation == runGeneration else { return }
         defaults?.set(download, forKey: TypingLMModelStore.downloadStateKey)
+        if download == nil { defaults?.removeObject(forKey: TypingLMBackgroundDownload.keyboardTryingSinceKey) }
         task = nil
         startedAutomatically = false
         state = next
@@ -563,6 +565,7 @@ final class TypingLMDownload {
         stopTask()
         let freed = removeRunner()
         defaults?.removeObject(forKey: TypingLMModelStore.downloadStateKey)
+        defaults?.removeObject(forKey: TypingLMBackgroundDownload.keyboardTryingSinceKey)
         state = .idle
         revision += 1
         return freed
