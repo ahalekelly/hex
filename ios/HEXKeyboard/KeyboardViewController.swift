@@ -149,6 +149,10 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         CloudDictation.turnOffOnDeviceSpeech()
         connectivity.onChange = { [weak self] online in self?.connectivityChanged(online) }
+        connectivity.onFirstAnswer = { [weak self] in
+            guard let self, isShown else { return }
+            fullKeyboard?.offerTypingModelNotice(onWiFi: connectivity.isUnmetered == true)
+        }
         reportFullAccess(force: true)
         // Before any typing log starts: the keyboard may update before Hex is opened.
         TypingLogSettings().turnOffOnce()
@@ -197,6 +201,7 @@ final class KeyboardViewController: UIInputViewController {
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         fullKeyboard?.keyboardDidAppear()
         fullKeyboard?.offerModelNotice()
+        fullKeyboard?.offerTypingModelNotice(onWiFi: connectivity.isUnmetered == true)
         // Onboarding's practice tells Hex's keyboard on screen from another one, or iOS's
         // dictation, by these.
         bridge.recordKeyboardShown(at: Date().timeIntervalSince1970)

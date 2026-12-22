@@ -186,6 +186,13 @@ nonisolated struct KeyboardParakeetSettings {
         )
     }
 
+    /// Whether a connection lets a model download start by itself: up, not expensive (a personal
+    /// hotspot, or cellular as iOS usually prices it), not Low Data Mode, and not over cellular
+    /// at all, because iOS reports 5G as not expensive under "Allow More Data on 5G".
+    static func isUnmetered(satisfied: Bool, expensive: Bool, constrained: Bool, cellular: Bool) -> Bool {
+        satisfied && !expensive && !constrained && !cellular
+    }
+
     /// As the app's Parakeet: 6 GB iPhones report about 5.5 GB.
     static func fits(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Bool {
         physicalMemory >= MultilingualParakeetSettings.minimumPhysicalMemory
