@@ -56,8 +56,8 @@ nonisolated struct KeyboardMemoryReports {
         /// fragmentation only the second.
         var heapUsed: Int
         var heapReserved: Int
-        /// Smart context autocorrect's model (`typingModelState`). Nil until the keyboard's
-        /// first look.
+        /// Smart context autocorrect's model (`typingModelState`). Nil on a sample taken as the
+        /// model is let go or the keyboard closes.
         var typingModel: String?
         /// The kernel's counts of kinds of memory in the footprint. They overlap (purgeable memory
         /// in use is also anonymous), so only `regions` adds up to it.
@@ -102,7 +102,6 @@ nonisolated struct KeyboardMemoryReports {
     /// This process's entry; nil until a keyboard opened in it.
     nonisolated(unsafe) private static var process: Process?
     nonisolated(unsafe) private static var activity: Set<Activity> = []
-    nonisolated(unsafe) private static var typingModel: String?
 
     /// Watches the footprint while a keyboard is up and keeps it: ten times a second while it is
     /// doing something, once a second otherwise.
@@ -120,12 +119,11 @@ nonisolated struct KeyboardMemoryReports {
                 // A peak can come from what began since the last look, so its sample gets both.
                 DispatchQueue.main.async {
                     let now = look()
-                    let model = KeyboardMemoryReports.typingModelState()
+                    let model = sampled.map { _ in KeyboardMemoryReports.typingModelState() }
                     queue.async {
                         guard !timer.isCancelled else { return }
                         activity = now
-                        typingModel = model
-                        if let sampled { KeyboardMemoryReports().label(sampleAt: sampled, now) }
+                        if let sampled, let model { KeyboardMemoryReports().label(sampleAt: sampled, now, typingModel: model) }
                     }
                 }
             }
@@ -143,12 +141,14 @@ nonisolated struct KeyboardMemoryReports {
         }
     }
 
-    /// "off" with its switch off; while the model isn't installed, how its download went
-    /// (`TypingLMModelStore.downloadStateKey`, else "notInstalled"); otherwise
-    /// `KeyboardNeuralLM.Status.logName`, which says why an installed model isn't loaded.
+    /// "off" with its switch off, "ineligible" on an iPhone whose keyboard limit is too low; while
+    /// the model isn't installed, how its download went (`TypingLMModelStore.downloadStateKey`,
+    /// else "notInstalled"); otherwise `KeyboardNeuralLM.Status.logName`, which says why an
+    /// installed model isn't loaded.
     @MainActor
     private static func typingModelState() -> String {
         guard FullKeyboardSettings().smartContextAutocorrect else { return "off" }
+        guard TypingLMHardwareGate.isEligible() else { return "ineligible" }
         let status = KeyboardNeuralLM.shared.status
         guard status == .unavailable(.notInstalled) else { return status.logName }
         return KeyboardBridge.sharedDefaults?.string(forKey: TypingLMModelStore.downloadStateKey) ?? status.logName
@@ -179,10 +179,10 @@ nonisolated struct KeyboardMemoryReports {
         return sample(info, at: nil)
     }
 
-    private func label(sampleAt time: Double, _ activity: Set<Activity>) {
-        guard var process = Self.process, let last = process.samples.indices.last, process.samples[last].at == time,
-              !activity.isSubset(of: process.samples[last].activity) else { return }
+    private func label(sampleAt time: Double, _ activity: Set<Activity>, typingModel: String) {
+        guard var process = Self.process, let last = process.samples.indices.last, process.samples[last].at == time else { return }
         process.samples[last].activity.formUnion(activity)
+        process.samples[last].typingModel = typingModel
         Self.process = process
         store(process)
     }
@@ -205,7 +205,7 @@ nonisolated struct KeyboardMemoryReports {
             at: time, moment: moment, activity: Self.activity,
             footprint: Int(info.phys_footprint), peak: Int(info.ledger_phys_footprint_peak),
             heapUsed: Int(heap.size_in_use), heapReserved: Int(heap.size_allocated),
-            typingModel: Self.typingModel,
+            typingModel: nil,
             anonymous: Int(info.internal), compressed: Int(info.compressed),
             purgeable: Int(info.ledger_purgeable_nonvolatile + info.ledger_purgeable_novolatile_compressed),
             network: Int(info.ledger_tag_network_nonvolatile + info.ledger_tag_network_nonvolatile_compressed),
