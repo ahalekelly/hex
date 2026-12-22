@@ -100,19 +100,21 @@ nonisolated final class TypingLMBackgroundDownload: NSObject, URLSessionDownload
               KeyboardBridge.sharedDefaults?.string(forKey: TypingLMModelStore.downloadStateKey) == "downloading"
                 || TypingLMModelStore.downloadedArchiveDate() != nil,
               TypingLMModelStore.installed() == nil else { return }
-        requestWake(on: keyboardSession)
+        requestWake(on: keyboardSession, finished: nil)
     }
 
     /// While the switch is on, a stored zip waits for Hex and no wake request is pending,
     /// schedules one `wakeDelay` from now. Hex woken by it installs the zip (`HexAppDelegate`);
     /// a keyboard connected when it finishes schedules the next, further apart the longer the
-    /// zip waits.
+    /// zip waits. `finished`: the request finishing now, which still reads as running.
     @MainActor
-    private static func requestWake(on session: URLSession) {
+    private static func requestWake(on session: URLSession, finished: URLSessionTask?) {
         guard FullKeyboardSettings().smartContextAutocorrect, TypingLMModelStore.installed() == nil,
               let stored = TypingLMModelStore.downloadedArchiveDate() else { return }
         session.getAllTasks { tasks in
-            guard !tasks.contains(where: { $0.taskDescription == Self.wakeRequest && $0.state == .running }) else { return }
+            guard !tasks.contains(where: {
+                $0.taskDescription == Self.wakeRequest && $0.state == .running && $0 !== finished
+            }) else { return }
             let delay = Self.wakeDelay(waited: Date().timeIntervalSince(stored))
             var request = URLRequest(url: TypingLMModelStore.release.downloadURL)
             request.httpMethod = "HEAD"
@@ -155,7 +157,7 @@ nonisolated final class TypingLMBackgroundDownload: NSObject, URLSessionDownload
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
         if downloadTask.taskDescription == Self.wakeRequest {
             log.notice("\(process, privacy: .public): wake request done, HTTP \(status)")
-            if process == "keyboard" { Task { @MainActor in Self.requestWake(on: session) } }
+            if process == "keyboard" { Task { @MainActor in Self.requestWake(on: session, finished: downloadTask) } }
             return
         }
         guard status == 200 else {
@@ -173,7 +175,7 @@ nonisolated final class TypingLMBackgroundDownload: NSObject, URLSessionDownload
             try fm.moveItem(at: location, to: partial)
             TypingLMModelStore.recordDownload("stored")
             log.notice("\(process, privacy: .public): download finished and stored")
-            if process == "keyboard" { Task { @MainActor in Self.requestWake(on: session) } }
+            if process == "keyboard" { Task { @MainActor in Self.requestWake(on: session, finished: nil) } }
         } catch {
             log.error("\(process, privacy: .public): could not store the download: \(error, privacy: .public)")
         }
