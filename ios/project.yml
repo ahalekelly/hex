@@ -133,6 +133,10 @@ targets:
         NSSpeechRecognitionUsageDescription: Hex uses Apple's on-device speech recognition to turn what you say into text. Nothing you say is sent to a server.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Without it, the keyboard crashes in `___nsx_pingHost:` when two apps connect while it
+        # launches: iOS loses the extension point's settings, then looks for this key here, outside
+        # `NSExtension`, before it falls back to a class that can't talk to the app.
+        NSExtensionContextClass: UIInputViewControllerInterfaceClient
         NSExtension:
           NSExtensionAttributes:
             IsASCIICapable: true

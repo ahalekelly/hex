@@ -38,6 +38,8 @@
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).KeyboardViewController</string>
 	</dict>
+	<key>NSExtensionContextClass</key>
+	<string>UIInputViewControllerInterfaceClient</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Hex sends what you say to the transcription service you pick (Microsoft or OpenRouter) to turn it into text, and deletes the recording once it's transcribed.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
