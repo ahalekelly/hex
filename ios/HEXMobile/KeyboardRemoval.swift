@@ -33,7 +33,7 @@ enum KeyboardRemoval {
     /// iOS shows it only with Hex in the background; in front, Home says it.
     private static func notify() {
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "Hex was removed from your keyboards")
+        content.title = String(localized: "Hex keyboard was removed")
         content.body = String(localized: "This can happen when an app updates. Tap to add it back.")
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notification, content: content, trigger: nil)) { error in
@@ -82,7 +82,7 @@ struct KeyboardRemovedBanner: View {
                     .background(Color.white.opacity(0.09), in: Capsule())
             }
             .buttonStyle(.plain)
-            .padding(.leading, 25)
+            .padding(.leading, 31)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
