@@ -117,6 +117,7 @@ struct PrivacySettingsPage: View {
         }
         .onChange(of: shareDiagnostics) { _, enabled in
             KeyboardMemoryReports().isEnabled = enabled
+            if !enabled, #available(iOS 27, *) { DiagnosticReports.deleteSaved() }
         }
         .onAppear {
             learnTyping = TypingJournalSettings().isEnabled
