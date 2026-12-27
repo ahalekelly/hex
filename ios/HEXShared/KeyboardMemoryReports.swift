@@ -4,8 +4,9 @@ import Foundation
 /// The keyboard keeps, for each of its processes, its memory limit, its highest footprint and
 /// samples of what its memory held and what it was doing, and sends them to Hex Cloud's
 /// developer at most every six hours. They decide which iPhones can run Smart context
-/// autocorrect, whose model must fit under the keyboard's limit, and show what drives the peaks.
-/// On until turned off; the reports carry no text, audio or settings beyond the typing model's state.
+/// autocorrect, whose model must fit under the keyboard's limit, show what drives the peaks,
+/// and which dictation keys fail. On until turned off; the reports carry no text, audio, keys or
+/// settings beyond the typing model's state.
 nonisolated struct KeyboardMemoryReports {
     static let enabledKey = "diagnostics.keyboardMemoryReports"
     private static let installKey = "diagnostics.keyboardMemoryReports.install"
@@ -24,7 +25,9 @@ nonisolated struct KeyboardMemoryReports {
     private static let peakStep = 1 << 20
 
     /// One keyboard process. Sizes in bytes; `start` identifies the process; `neural` is the most
-    /// the Neural Engine held for it, so a model it let go still shows.
+    /// the Neural Engine held for it, so a model it let go still shows. `cloudErrors` counts its
+    /// failed dictation requests as `<CloudKey>:<error>`, such as `maiFree:http401` or
+    /// `openRouter:url-1001` (a `URLError` code).
     struct Process: Encodable {
         var start: Double
         var updated: Double
@@ -33,6 +36,7 @@ nonisolated struct KeyboardMemoryReports {
         var peak: Int
         var neural: Int
         var samples: [Sample]
+        var cloudErrors: [String: Int]
     }
 
     enum Activity: String, Encodable {
@@ -161,6 +165,18 @@ nonisolated struct KeyboardMemoryReports {
         queue.asyncAfter(deadline: .now() + 1) { sampleModel(.modelReleased) }
     }
 
+    /// Counts a failed dictation request in this process's entry, kept at once: a sample may not
+    /// follow before the keyboard closes.
+    static func countCloudError(_ key: CloudKey, _ error: String) {
+        queue.async {
+            let reports = KeyboardMemoryReports()
+            guard var process, reports.isEnabled else { return }
+            process.cloudErrors["\(key.rawValue):\(error)", default: 0] += 1
+            Self.process = process
+            reports.store(process)
+        }
+    }
+
     private static func sampleModel(_ moment: Moment) {
         let reports = KeyboardMemoryReports()
         guard process != nil, reports.isEnabled else { return }
@@ -220,7 +236,8 @@ nonisolated struct KeyboardMemoryReports {
         let process = Process(
             start: earlier?.start ?? time, updated: time, limit: sample.footprint + available,
             footprint: sample.footprint, peak: sample.peak, neural: max(sample.neuralOutside, earlier?.neural ?? 0),
-            samples: ((earlier?.samples ?? []) + [sample]).suffix(Self.maxSamples)
+            samples: ((earlier?.samples ?? []) + [sample]).suffix(Self.maxSamples),
+            cloudErrors: earlier?.cloudErrors ?? [:]
         )
         Self.process = process
         Self.queue.async { KeyboardMemoryReports().store(process) }

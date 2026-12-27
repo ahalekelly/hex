@@ -81,7 +81,7 @@ struct PrivacySettingsPage: View {
                 SettingsDivider()
                 SettingsToggleRow(
                     title: String(localized: "Share diagnostics"),
-                    detail: String(localized: "Shares keyboard memory use with Hex Cloud’s developer. On iOS 27 and later, also shares technical details about crashes and memory or CPU limits. Never what you type or say."),
+                    detail: String(localized: "Shares keyboard memory use and failed dictations with Hex Cloud’s developer. On iOS 27 and later, also shares technical details about crashes and memory or CPU limits. Never what you type or say."),
                     isOn: $shareDiagnostics
                 )
             }

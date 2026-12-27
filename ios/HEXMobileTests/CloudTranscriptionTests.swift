@@ -136,7 +136,7 @@ final class CloudTranscriptionTests: XCTestCase {
     private func send(
         _ keys: [(slot: CloudKey, key: String)], answers: [String: Int], tried: (String) -> Void = { _ in }
     ) async throws -> (CloudKey, Data, HTTPURLResponse) {
-        try await MAITranscription.sendTryingKeys(keys, quota: quota, now: now) { key in
+        try await MAITranscription.sendTryingKeys(keys, quota: quota, now: now) { _, key in
             tried(key)
             return (Data(), self.response(try XCTUnwrap(answers[key], "unexpected key \(key)")))
         }
