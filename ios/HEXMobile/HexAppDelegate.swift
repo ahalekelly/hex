@@ -8,11 +8,11 @@ final class HexAppDelegate: NSObject, UIApplicationDelegate {
     private var eventsHandled: [() -> Void] = []
 
     /// iOS launches or wakes Hex in the background when a request the keyboard started finishes
-    /// while the keyboard isn't running. For the daily wake (`HexWake`), Hex stays up a few
-    /// seconds so MetricKit can hand over crash reports and they upload. For the typing model
-    /// download (`TypingLMBackgroundDownload`), Hex installs it in the time iOS gives (about 30
-    /// seconds, not promised); an install cut short starts over from the stored zip when Hex
-    /// next opens.
+    /// while the keyboard isn't running, or when its own does (`HexOwnWake`). For either daily
+    /// wake, Hex stays up a few seconds so MetricKit can hand over crash reports and they
+    /// upload. For the typing model download (`TypingLMBackgroundDownload`), Hex installs it in
+    /// the time iOS gives (about 30 seconds, not promised); an install cut short starts over
+    /// from the stored zip when Hex next opens.
     func application(
         _ application: UIApplication,
         handleEventsForBackgroundURLSession identifier: String,
@@ -20,9 +20,12 @@ final class HexAppDelegate: NSObject, UIApplicationDelegate {
     ) {
         let log = TypingLMModelStore.log
         log.notice("app: woken for \(identifier, privacy: .public)")
-        guard identifier != HexWake.identifier else {
+        guard identifier != HexWake.identifier, identifier != HexOwnWake.identifier else {
             Task {
-                await withCheckedContinuation { delivered in HexWake.finishInApp { delivered.resume() } }
+                if identifier == HexWake.identifier {
+                    await withCheckedContinuation { delivered in HexWake.finishInApp { delivered.resume() } }
+                }
+                await HexOwnWake.shared.requestNext()
                 try? await Task.sleep(for: .seconds(10))
                 completionHandler()
             }
