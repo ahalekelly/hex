@@ -5,22 +5,58 @@ import OSLog
 @available(iOS 27, *)
 enum DiagnosticReports {
     private static let log = Logger(subsystem: "akelly.hex.mobile", category: "diagnostics")
+    /// Reports the receiver hasn't taken yet. iOS may clear Caches when space runs low.
+    static let saved = URL.cachesDirectory.appending(path: "diagnostic-reports", directoryHint: .isDirectory)
 
+    /// iOS keeps a crash only once the app has created a `MetricManager` on that phone, and
+    /// hands each report over once, so each is saved until the receiver takes it. Started at
+    /// launch, before anything waits: a late listener can miss reports.
     static let monitor = Task {
         let manager = MetricManager()
         let settings = KeyboardMemoryReports()
+        // Listed before any new report is saved, so none is sent twice.
+        let unsent = ((try? FileManager.default.contentsOfDirectory(at: saved, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "json" }
+        Task { for file in unsent { await send(file) } }
         for await diagnostic in manager.diagnosticReports {
             guard settings.isEnabled, let report = Report(diagnostic, install: settings.install) else { continue }
             do {
-                let request = KeyboardMemoryReports.uploadRequest(try report.encoded())
-                let (_, response) = try await URLSession.shared.data(for: request)
-                if let response = response as? HTTPURLResponse, response.statusCode != 204 {
-                    log.error("Diagnostic receiver returned HTTP \(response.statusCode, privacy: .public)")
-                }
+                await send(try save(report.encoded()))
             } catch {
-                log.error("Could not send the diagnostic report")
+                log.error("Could not save the diagnostic report")
             }
         }
+    }
+
+    static func save(_ report: Data) throws -> URL {
+        try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
+        let file = saved.appending(path: "\(UUID().uuidString).json")
+        try report.write(to: file, options: .atomic)
+        return file
+    }
+
+    static func send(_ file: URL) async {
+        guard KeyboardMemoryReports().isEnabled else {
+            // Saved as sharing went off, after `deleteSaved`.
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        do {
+            let (_, response) = try await URLSession.shared.data(for: KeyboardMemoryReports.uploadRequest(Data(contentsOf: file)))
+            let status = (response as? HTTPURLResponse)?.statusCode
+            guard status == 204 else {
+                log.error("Diagnostic receiver returned HTTP \(status ?? 0, privacy: .public)")
+                return
+            }
+            try FileManager.default.removeItem(at: file)
+        } catch {
+            log.error("Could not send the diagnostic report")
+        }
+    }
+
+    /// No folder means nothing was saved.
+    static func deleteSaved() {
+        try? FileManager.default.removeItem(at: saved)
     }
 
     struct Report: Encodable {
