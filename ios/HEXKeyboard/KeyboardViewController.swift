@@ -72,6 +72,7 @@ final class KeyboardViewController: UIInputViewController {
     /// How long the note that a dictation went in as spoken stays up.
     static let translationNoteDuration: TimeInterval = 8
     private var isShown = false
+    private var textStateIsChanging = false
     private var isSyncingFromBridge = false
     /// Retired while a newer Hex keyboard sits over this one in the same field (`KeyboardsOnScreen`):
     /// keeps listening and restores its surface if the newer one goes away.
@@ -415,7 +416,26 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    /// Between `textWillChange` and `textDidChange`, UIKit replaces the state behind the proxy on
+    /// another thread, without a lock. A read at that moment crashes in `_UITextDocumentInterface`
+    /// at 0x400000000000bad0. `textWillChange` returns just before the replacement, and nothing
+    /// says when it's done, so the first read after it gives UIKit 1 ms: far more than it needs,
+    /// but not a guarantee.
+    override var textDocumentProxy: UITextDocumentProxy {
+        if textStateIsChanging {
+            textStateIsChanging = false
+            usleep(1_000)
+        }
+        return super.textDocumentProxy
+    }
+
+    override func textWillChange(_ textInput: UITextInput?) {
+        super.textWillChange(textInput)
+        textStateIsChanging = true
+    }
+
     override func textDidChange(_ textInput: UITextInput?) {
+        textStateIsChanging = false
         super.textDidChange(textInput)
         if isShown || isRetired { Self.onScreen.moved(keyboardID, to: currentDocument) }
         updateKeyboardTraits()
