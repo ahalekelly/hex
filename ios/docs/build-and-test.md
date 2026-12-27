@@ -2,7 +2,7 @@
 
 Part of [Hex for iPhone](../README.md).
 
-Prerequisites: Xcode 26+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0+.
+Prerequisites: Xcode 27+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0+.
 
 ```sh
 cd ios
@@ -20,15 +20,16 @@ is downloaded on demand by the host app (`CleanupV3ModelStore`, release
 `HEX.app` nor `HEXKeyboard.appex` bundles its weights.
 
 Labs › Smart context autocorrect's typing model (`HexTypingLM.mlpackage`) is downloaded
-on demand by the host app too (`TypingLMModelStore`, release `ios-typing-lm-v1`), compiled
-there, and kept in the App Group's `Application Support/models/typing-lm-v1/` for the
+on demand by the host app or the keyboard (`TypingLMModelStore`, release `ios-typing-lm-v1`),
+compiled in the host app, and kept in the App Group's `Application Support/models/typing-lm-v1/` for the
 keyboard to load; neither target bundles its weights. The simulator and the tests have no
 download: `HEX_TYPING_LM_DIR` (a debug build only) names a folder to load from instead,
 holding a compiled `HexTypingLM.mlmodelc`, the release's `tokenizer.json` and
 `metadata.json`. With it set (`TEST_RUNNER_HEX_TYPING_LM_DIR` for xcodebuild), the opt-in
 tests run against the real model: `CleanupV3Tests` checks the tokenizer against the
 trainer's on every case of the exporter's `tokenizer-parity.json`,
-`KeyboardRuntimeFixesTests` the model's answers against its `reference.json`, and
+`KeyboardRuntimeFixesTests` the room it makes for a dictation and its answers against
+its `reference.json`, and
 `RetroactiveRepairTests` the repair corpus with the model answering. `HEX_TYPING_LM_ZIP`
 names the release's own zip (`HexTypingLM-38M-v1-fp16.zip`): `CleanupV3Tests` then puts it
 through the installer as a download would be (its size and digest must be the pinned ones),
