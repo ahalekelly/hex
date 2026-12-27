@@ -349,7 +349,7 @@ nonisolated enum CleanupV3ModelStore {
             let once = OnceGate()
             monitor.pathUpdateHandler = { path in
                 guard once.claim() else { return }
-                let allowed = KeyboardParakeetDownload.isUnmetered(
+                let allowed = KeyboardParakeetSettings.isUnmetered(
                     satisfied: path.status == .satisfied,
                     expensive: path.isExpensive,
                     constrained: path.isConstrained,

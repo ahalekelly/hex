@@ -6,15 +6,18 @@ import UIKit
 final class KeyboardClockModel: ObservableObject {
     @Published private(set) var recordingText: String = "0:00"
     @Published private(set) var warmRemainingText: String = "15m"
+    /// The seconds the texts show. The keyboard polls 30 times a second while recording, and
+    /// formatting the clock each time took a quarter of the poll.
+    private var recordingSecond = 0
+    private var warmSecond = 0
 
     func update(recordingElapsed: TimeInterval?, warmRemaining: TimeInterval?) {
-        if let recordingElapsed {
-            let formatted = HexTheme.formatClock(recordingElapsed)
-            if formatted != recordingText {
-                recordingText = formatted
-            }
+        if let recordingElapsed, Int(recordingElapsed) != recordingSecond {
+            recordingSecond = Int(recordingElapsed)
+            recordingText = HexTheme.formatClock(recordingElapsed)
         }
-        if let warmRemaining, warmRemaining > 0 {
+        if let warmRemaining, warmRemaining > 0, Int(warmRemaining.rounded(.up)) != warmSecond {
+            warmSecond = Int(warmRemaining.rounded(.up))
             let formatted = HexTheme.formatRemaining(warmRemaining)
             if formatted != warmRemainingText {
                 warmRemainingText = formatted
@@ -425,10 +428,9 @@ enum KeyboardSetupCopy {
     static let fullAccessNeeded = String(localized: "Allow Full Access to dictate")
 }
 
-/// Metal-free stand-in for the resting Dot Scope bar. Mounting it instead of
-/// `DotScopeView` keeps the keyboard extension's launch path off the GPU: no
-/// device, command queue, render pipelines, `CAMetalLayer`, display link, or
-/// idle simulation steps before the first frame.
+/// Static stand-in for the resting Dot Scope bar. Mounting it instead of
+/// `DotScopeView` keeps the display link and the idle simulation steps off the
+/// keyboard extension's launch path.
 private struct KeyboardRestingDotBar: View {
     let isDark: Bool
     let leadingInset: CGFloat
@@ -500,18 +502,23 @@ struct KeyboardSurfaceView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: KeyboardViewModel
-    /// The keyboard extension sets this so its process never builds the Metal
+    /// The keyboard extension sets this so its process never builds the
     /// scope before a stage needs it. The app's docked keyboard preview keeps
     /// the live scope mounted at rest.
     var defersDotScopeUntilActive = false
 
-    /// Push to talk on the well: the press, on the Hex key's state machine.
+    /// Push to talk on the well and the bar's Hex mark: the press, on the Hex key's state machine.
     @State private var hold = HexKeyGesture()
     @State private var holdTimer: Task<Void, Never>?
-    @State private var pressBegan = false
-    /// This press's hold started the dictation, so the Dictate button's tap action skips it.
+    private enum PressedControl { case well, hexMark }
+    /// The control under the press.
+    @State private var pressed: PressedControl?
+    /// The other one, under a second finger: ignored until that finger lifts.
+    @State private var ignored: PressedControl?
+    /// This press's hold started the dictation, so the button's tap action skips it.
     @State private var holdTookPress = false
     @GestureState private var isPressingWell = false
+    @GestureState private var isPressingHexMark = false
     /// That long press's own touch-up, so it doesn't also pick the language.
     @State private var removeTookPress = false
     /// The space bar slides the cursor: the keys' glyphs blank out, as on the full keyboard.
@@ -593,6 +600,7 @@ struct KeyboardSurfaceView: View {
     private func defaultTopBar(palette p: KeyboardChromePalette) -> some View {
         HStack(spacing: 8) {
             Button {
+                guard !holdTookPress else { return }
                 model.onKeyFeedback?()
                 switch model.route {
                 case .setUp:
@@ -616,6 +624,10 @@ struct KeyboardSurfaceView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(hexMarkLabel)
+            .simultaneousGesture(pushToTalk(on: .hexMark, pressing: $isPressingHexMark))
+            .onChange(of: isPressingHexMark) { _, pressing in
+                if !pressing { endCancelledPress(on: .hexMark) }
+            }
 
             // The mark's tap area reaches past its pill into this group's slot: the
             // outdent keeps the badge and the status where they were.
@@ -675,7 +687,7 @@ struct KeyboardSurfaceView: View {
     /// and ✕, which puts the note away. A tap on the words does nothing.
     private func noteActions(_ note: BarNote, palette p: KeyboardChromePalette) -> some View {
         HStack(spacing: 6) {
-            if note == .translation || model.dictationBlock?.opensHex == true {
+            if note == .translation || model.dictationBlock?.action != nil {
                 openHexChip(note, palette: p)
             }
 
@@ -708,7 +720,7 @@ struct KeyboardSurfaceView: View {
             case .dictationBlock: model.openHexForDictationBlock()
             }
         } label: {
-            Text("Open Hex")
+            Text(note == .translation ? String(localized: "Open Hex") : model.dictationBlock?.action ?? "")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(p.textBase)
                 .lineLimit(1)
@@ -812,6 +824,13 @@ struct KeyboardSurfaceView: View {
             HStack(spacing: 6) {
                 HexStatusDot(color: HexTheme.danger, size: 6.5)
                 KeyboardRecordingClockText(clock: model.clock, color: p.textBase)
+                if model.isOffline {
+                    Text("Offline: sends when back online")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(p.textMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             .hexTrayReveal(slot == .recording, reduceMotion: reduceMotion, offsetY: 2)
 
@@ -1199,7 +1218,6 @@ struct KeyboardSurfaceView: View {
                 DotScopeView(
                     phase: model.dotScopePhase,
                     tuning: .bar(leadingInset: leadInset, trailingInset: trailInset, fade: 28.0, spacing: 3.5),
-                    drawPlate: false,
                     loudnessProvider: { [weak model] in model?.liveLoudnessDB ?? -62.0 }
                 )
                 .clipShape(Capsule())
@@ -1308,34 +1326,42 @@ struct KeyboardSurfaceView: View {
         .frame(height: Self.wellHeight)
         .clipShape(Capsule())
         // On the well, not the Dictate button: the button stops taking touches once recording shows.
-        .simultaneousGesture(pushToTalk)
+        .simultaneousGesture(pushToTalk(on: .well, pressing: $isPressingWell))
         .onChange(of: isPressingWell) { _, pressing in
-            guard !pressing else { return }
-            // A cancelled press never reaches onEnded; an ended one already reset.
-            DispatchQueue.main.async {
-                guard pressBegan else { return }
-                holdTimer?.cancel()
-                hold.cancel()
-                pressBegan = false
-            }
+            if !pressing { endCancelledPress(on: .well) }
         }
     }
 
-    /// The well dictates in the keyboard (a warm session or in-keyboard dictation), so a
-    /// hold there can be push to talk; opening Hex or setup stays a tap.
+    /// A cancelled press never reaches onEnded; an ended one already reset.
+    private func endCancelledPress(on control: PressedControl) {
+        DispatchQueue.main.async {
+            if ignored == control { ignored = nil }
+            guard pressed == control else { return }
+            holdTimer?.cancel()
+            if hold.cancel() == .abandon { model.onHexKeyAbandon?() }
+            pressed = nil
+        }
+    }
+
+    /// The well and the mark dictate in the keyboard (a warm session or in-keyboard dictation),
+    /// so a hold there can be push to talk; opening Hex or setup stays a tap.
     private var canHoldToTalk: Bool {
         model.canPushToTalk
     }
 
-    /// Hold still on Dictate for `HexKeyGesture.holdDuration`: dictation starts with a light
-    /// tap, and lifting the finger finishes it as Done does. A quick tap keeps tap to start.
-    private var pushToTalk: some Gesture {
+    /// Hold still on Dictate or the Hex mark for `HexKeyGesture.holdDuration`: dictation starts
+    /// with a light tap, and lifting the finger finishes it as Done does. A quick tap keeps tap
+    /// to start.
+    private func pushToTalk(on control: PressedControl, pressing: GestureState<Bool>) -> some Gesture {
         DragGesture(minimumDistance: 0)
-            .updating($isPressingWell) { _, pressing, _ in pressing = true }
+            .updating(pressing) { _, pressing, _ in pressing = true }
             .onChanged { value in
-                guard pressBegan else {
-                    pressBegan = true
+                guard ignored != control else { return }
+                guard pressed != nil else {
+                    pressed = control
                     holdTookPress = false
+                    // In-keyboard dictation opens the microphone now; a slide drops it.
+                    model.onHexKeyPress?(Date().timeIntervalSince1970)
                     guard canHoldToTalk else { return }
                     hold.touchDown(at: value.startLocation)
                     holdTimer?.cancel()
@@ -1348,16 +1374,24 @@ struct KeyboardSurfaceView: View {
                     }
                     return
                 }
+                guard pressed == control else {
+                    ignored = control
+                    return
+                }
                 if hold.touchMoved(to: value.location) == .openMenu {
                     // Moved away: not a hold.
                     holdTimer?.cancel()
                 }
             }
             .onEnded { _ in
+                if ignored == control { ignored = nil }
+                guard pressed == control else { return }
                 holdTimer?.cancel()
                 holdTimer = nil
-                pressBegan = false
-                if hold.touchUp() == .release {
+                pressed = nil
+                let output = hold.touchUp()
+                if output == .releaseMenu { model.onHexKeyAbandon?() }
+                if output == .release {
                     model.onStopTap?()
                     // After the button's own touch-up action, which this press must not repeat.
                     DispatchQueue.main.async { holdTookPress = false }
