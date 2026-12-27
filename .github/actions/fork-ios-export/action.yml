@@ -1,0 +1,42 @@
+name: Export the fork's iPhone app
+description: Archives the app ad hoc signed, then signs it for distribution while exporting to $RUNNER_TEMP/export.
+inputs:
+  build:
+    description: CFBundleVersion
+    required: true
+  method:
+    description: ExportOptions method, such as release-testing or app-store-connect
+    required: true
+  destination:
+    description: ExportOptions destination, export or upload
+    required: true
+  dist-cert-p12:
+    required: true
+  dist-cert-password:
+    required: true
+  asc-key-p8:
+    required: true
+runs:
+  using: composite
+  steps:
+    # Xcode 26's Swift compiler crashes compiling the app for Release.
+    - name: Select Xcode
+      shell: bash
+      run: sudo xcode-select -s /Applications/Xcode_27.2.app
+    - uses: apple-actions/import-codesign-certs@v3
+      with:
+        p12-file-base64: ${{ inputs.dist-cert-p12 }}
+        p12-password: ${{ inputs.dist-cert-password }}
+    - name: Archive and export
+      shell: bash
+      env:
+        BUILD: ${{ inputs.build }}
+        METHOD: ${{ inputs.method }}
+        DESTINATION: ${{ inputs.destination }}
+        ASC_KEY_P8: ${{ inputs.asc-key-p8 }}
+        APPLE_API_KEY_ID: ZT4M83BNFY
+        APPLE_API_ISSUER: 1572e43c-4c24-4268-b52e-3f9460b87529
+      run: |
+        export WORK="$RUNNER_TEMP" APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
+        printf '%s\n' "$ASC_KEY_P8" > "$APPLE_API_KEY_PATH"
+        "$GITHUB_ACTION_PATH/export.sh"
