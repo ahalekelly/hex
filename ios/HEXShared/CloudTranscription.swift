@@ -188,6 +188,31 @@ nonisolated enum CloudTranscription {
         }
     }
 
+    /// Asks the provider whether it takes `key`, for free. MAI answers a form without audio 400
+    /// for a key it takes and 401 for one it doesn't or from another region; 403 and 429 mean a
+    /// real key that is spent or limited. OpenRouter's key endpoint answers 200 or 401.
+    static func check(_ key: String, provider: CloudProvider) async throws {
+        var request: URLRequest
+        switch provider {
+        case .mai:
+            request = URLRequest(url: MAITranscription.endpoint)
+            request.httpMethod = "POST"
+            request.setValue(key, forHTTPHeaderField: "Ocp-Apim-Subscription-Key")
+            request.setValue("multipart/form-data; boundary=hex", forHTTPHeaderField: "Content-Type")
+            // An empty form; with no body at all, Azure answers 500.
+            request.httpBody = Data("--hex--\r\n".utf8)
+        case .openRouter:
+            request = URLRequest(url: OpenRouterTranscription.keyURL)
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        let status = (try await session.data(for: request).1 as? HTTPURLResponse)?.statusCode
+        switch (provider, status) {
+        case (_, 401): throw CloudTranscriptionFailure.rejectedKey(provider)
+        case (.mai, 400), (.mai, 403), (.mai, 429), (.openRouter, 200): return
+        default: throw CloudTranscriptionFailure.unavailable(provider, status: status)
+        }
+    }
+
     /// Copies `file` into `handle` a megabyte at a time.
     static func append(_ file: URL, to handle: FileHandle) throws {
         let reader = try FileHandle(forReadingFrom: file)
@@ -298,6 +323,7 @@ nonisolated enum MAITranscription {
 nonisolated enum OpenRouterTranscription {
     static let endpoint = URL(string: "https://openrouter.ai/api/v1/audio/transcriptions")!
     static let modelsURL = URL(string: "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true")!
+    static let keyURL = URL(string: "https://openrouter.ai/api/v1/key")!
     /// The ISO 639-1 codes sent as `language`; any other language is left for the model to detect.
     static let languages: Set<String> = [
         "ar", "bg", "ca", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "hi", "hr", "hu", "id",
