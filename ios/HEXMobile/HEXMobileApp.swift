@@ -125,13 +125,6 @@ struct HEXMobileApp: App {
         .overlay { MeetingsDemoTouch() }
         .task { await MeetingsDirector.shared.play(meetings) }
         #endif
-        .onChange(of: appDelegate.opensSetup, initial: true) { _, opens in
-            guard opens else { return }
-            appDelegate.opensSetup = false
-            WhatsNew.openedByLink = true
-            openedFromKeyboard = false
-            showSetup = true
-        }
         .onOpenURL { url in
             // What's new waits for an open that no link asked for.
             WhatsNew.openedByLink = true

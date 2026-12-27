@@ -357,7 +357,7 @@ struct ContentView: View {
             headerRow
 
             if setupMonitor.keyboardRemoved {
-                KeyboardRemovedBanner { showSetup = true }
+                KeyboardRemovedBanner()
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
 

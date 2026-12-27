@@ -2,9 +2,9 @@ import SwiftUI
 import UserNotifications
 
 /// iOS can drop Hex from the enabled keyboards while an update installs, and an app can't add
-/// its keyboard back, so Hex tells the person: one notification per removal, and Home and the
-/// setup sheet for as long as it lasts. All of it stays on the iPhone: Apple lets an app read
-/// which keyboards are enabled only if neither that nor anything derived from it is sent.
+/// its keyboard back, so Hex tells the person: one notification per removal, and Home for as
+/// long as it lasts. All of it stays on the iPhone: Apple lets an app read which keyboards
+/// are enabled only if neither that nor anything derived from it is sent.
 @MainActor
 enum KeyboardRemoval {
     /// Whether Hex was enabled when last checked; absent until it has been.
@@ -34,11 +34,17 @@ enum KeyboardRemoval {
     private static func notify() {
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Hex keyboard was removed")
-        content.body = String(localized: "This can happen when an app updates. Tap to add it back.")
+        content.body = String(localized: "Tap here, then Keyboards, and turn on Hex Keyboard.")
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notification, content: content, trigger: nil)) { error in
             TypingLMModelStore.log.notice("app: Hex was removed from the keyboards; notification error: \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Opens Hex's own page in Settings, whose Keyboards row turns it back on. Apps can't link
+    /// to the list of keyboards itself.
+    static func addBack() {
+        UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
     }
 
     /// iOS asks only the first time.
@@ -53,8 +59,6 @@ enum KeyboardRemoval {
 
 /// On Home while Hex is missing from the enabled keyboards.
 struct KeyboardRemovedBanner: View {
-    let addBack: () -> Void
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
@@ -66,15 +70,15 @@ struct KeyboardRemovedBanner: View {
                     Text("Hex was removed from your keyboards")
                         .font(.callout.weight(.medium))
                         .foregroundStyle(HexTheme.textBase)
-                    Text("This can happen when an app updates.")
+                    Text("In Settings, tap Keyboards, then turn on Hex Keyboard.")
                         .font(.footnote)
                         .foregroundStyle(HexTheme.textMuted)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            Button(action: addBack) {
-                Text("Add it back")
+            Button(action: KeyboardRemoval.addBack) {
+                Text("Open Settings")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(HexTheme.textBase)
                     .padding(.horizontal, 12)
