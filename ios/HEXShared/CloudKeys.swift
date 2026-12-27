@@ -66,6 +66,8 @@ nonisolated enum CloudKey: String, CaseIterable, Sendable {
     case maiPaid
     case openRouter
 
+    var provider: CloudProvider { self == .openRouter ? .openRouter : .mai }
+
     private var item: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
