@@ -3,9 +3,7 @@ import UIKit
 import UserNotifications
 
 @MainActor
-final class HexAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, ObservableObject {
-    /// Set by a tap on `KeyboardRemoval`'s notification, until the setup sheet opens.
-    @Published var opensSetup = false
+final class HexAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     private var installing = UIBackgroundTaskIdentifier.invalid
     /// Every wake's completion handler, called once the install it waits for ends: iOS may
     /// wake Hex again before an install ends.
@@ -26,7 +24,7 @@ final class HexAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationC
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            Task { @MainActor in opensSetup = true }
+            Task { @MainActor in KeyboardRemoval.addBack() }
         }
         completionHandler()
     }

@@ -252,9 +252,7 @@ struct SetupSheet: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
-                (monitor.keyboardRemoved
-                    ? Text("Add Hex back")
-                    : monitor.stepsLeft(modelReady: modelReady) == 0 ? Text("Hex is ready") : Text("Finish setup"))
+                (monitor.stepsLeft(modelReady: modelReady) == 0 ? Text("Hex is ready") : Text("Finish setup"))
                     .font(.headline)
                     .tracking(-0.2)
                     .foregroundStyle(HexTheme.textBase)
@@ -279,10 +277,7 @@ struct SetupSheet: View {
                 row(
                     title: "Hex Keyboard",
                     status: keyboardStatus,
-                    icon: monitor.keyboardAdded == true ? .done : .todo,
-                    note: monitor.keyboardRemoved
-                        ? String(localized: "Open Settings, tap Keyboards and turn on Hex Keyboard. No Keyboards there? General › Keyboard › Keyboards › Add New Keyboard › Hex.")
-                        : nil
+                    icon: monitor.keyboardAdded == true ? .done : .todo
                 )
                 SettingsDivider(leading: 42)
                 row(

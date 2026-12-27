@@ -89,10 +89,10 @@ yet" with "Switch to Hex below to confirm." under it, and focuses the field.
 iOS can drop Hex from the enabled keyboards while an update installs, with
 Full Access left on. Each time Hex opens or a daily wake runs it, it looks for
 itself among them (`KeyboardRemoval`). Once gone, it posts one notification,
-which opens the setup sheet, and Home shows **Hex was removed from your
-keyboards** until it's back. iOS asks to allow notifications the first time
-Home shows with the keyboard ready. The list and what follows from it never
-leave the iPhone.
+and Home shows **Hex was removed from your keyboards** until it's back. Both
+open Hex's page in Settings, whose Keyboards row turns it on. iOS asks to
+allow notifications the first time Home shows with the keyboard ready. The
+list and what follows from it never leave the iPhone.
 
 ## Opening Hex
 
