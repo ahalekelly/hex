@@ -232,6 +232,11 @@ struct ContentView: View {
             guard scenePhase == .active else { return }
             try? await Task.sleep(for: .milliseconds(1500))
             guard !Task.isCancelled else { return }
+            if setupMonitor.keyboardReady, homeIsIdle {
+                // iOS's alert makes the scene inactive, which ends this task.
+                await KeyboardRemoval.askToNotify()
+                guard !Task.isCancelled else { return }
+            }
             let version = ReviewPrompt.currentAppVersion
             guard ReviewPrompt.shouldPrompt(
                 dictationCount: dictation.keyboardBridge.successfulDictationCount,
@@ -274,6 +279,13 @@ struct ContentView: View {
             dictationBusy: busy.contains(appStageMode),
             active: scenePhase == .active
         )
+    }
+
+    /// A plain open of Home with nothing over it and nothing being dictated.
+    private var homeIsIdle: Bool {
+        let moment = reviewPromptMoment
+        return moment.active && !moment.openedByLink && !moment.setupSheet && !moment.settingsPage
+            && !moment.presenting && !moment.dictationBusy && !moment.isSnapshot
     }
 
     private var reviewPromptMoment: ReviewPromptMoment {
@@ -343,6 +355,11 @@ struct ContentView: View {
     private var homeDictationColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
             headerRow
+
+            if setupMonitor.keyboardRemoved {
+                KeyboardRemovedBanner { showSetup = true }
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            }
 
             stageBar
 
