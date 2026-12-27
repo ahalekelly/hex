@@ -273,12 +273,15 @@ nonisolated struct KeyboardMemoryReports {
         defaults?.set(all, forKey: Self.pendingKey)
     }
 
-    /// Sends what is pending when on and due; drops what the receiver took.
+    /// Sends what is pending when on and due; drops what the receiver took. Also asks for Hex's
+    /// daily wake, which delivers crash reports.
     private func sendIfDue() {
-        guard isEnabled, let defaults,
-              Date().timeIntervalSince1970 - defaults.double(forKey: Self.sentAtKey) >= Self.sendInterval else { return }
+        guard isEnabled, let defaults else { return }
+        HexWake.requestIfDue(defaults: defaults)
+        guard Date().timeIntervalSince1970 - defaults.double(forKey: Self.sentAtKey) >= Self.sendInterval else { return }
         let sent = pending
-        guard !sent.isEmpty, let head = try? JSONEncoder().encode(Report(install: install)) else { return }
+        let report = Report(install: install, hexWokenAt: defaults.object(forKey: HexWake.wokenKey) as? Double)
+        guard !sent.isEmpty, let head = try? JSONEncoder().encode(report) else { return }
         // Joined as they are: decoding them all would raise the footprint by megabytes.
         let body = head.dropLast() + Data(#","processes":["#.utf8) + sent.values.joined(separator: Data(",".utf8)) + Data("]}".utf8)
         URLSession.shared.dataTask(with: Self.uploadRequest(body)) { _, response, _ in
@@ -310,6 +313,7 @@ nonisolated struct KeyboardMemoryReports {
 
     private struct Report: Encodable {
         let install: String
+        let hexWokenAt: Double?
         let model: String = Self.machine
         let system: String = ProcessInfo.processInfo.operatingSystemVersionString
         let build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
