@@ -131,6 +131,21 @@ final class StreamingAudioResamplerTests: XCTestCase {
 
     // MARK: - Flush on Short & 60 s Buffers + KeyboardPCMFile WAV Output
 
+    /// iOS ended the keyboard mid-recording: the file it never finished reads whole.
+    func testARecordingLeftUnfinishedReadsWhole() throws {
+        let folder = FileManager.default.temporaryDirectory
+        let left = folder.appendingPathComponent("left-\(UUID().uuidString).wav")
+        let other = folder.appendingPathComponent("other-\(UUID().uuidString).wav")
+        defer { [left, other].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let file = try KeyboardPCMFile(url: left, inputSampleRate: 16_000)
+        file.append(Data(count: 2 * 16_000 * 3))
+        // Every file writes on one queue: this one finishing means the other's audio is written.
+        try KeyboardPCMFile(url: other, inputSampleRate: 16_000).finish()
+
+        XCTAssertEqual(try KeyboardPCMFile.finishLeft(at: left), 3, accuracy: 0.01)
+        XCTAssertEqual(Double(try AVAudioFile(forReading: left).length) / 16_000, 3, accuracy: 0.01)
+    }
+
     func testFlushBehaviorOnShortAnd60SecondBuffersViaKeyboardPCMFile() throws {
         let inputRate = 48_000.0
 

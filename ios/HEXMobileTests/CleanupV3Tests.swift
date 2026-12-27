@@ -797,7 +797,7 @@ final class CleanupV3Tests: XCTestCase {
         let pinned = release(zip)
         let root = scratch.appendingPathComponent("models", isDirectory: true)
         let target = root.appendingPathComponent(TypingLMModelStore.folderName, isDirectory: true)
-        let partial = TypingLMInstaller.partialURL(for: pinned, in: root)
+        let partial = TypingLMModelStore.partialURL(for: pinned, in: root)
         var compiles = 0
         let compile: (URL) async throws -> URL = { package in
             compiles += 1
@@ -831,7 +831,7 @@ final class CleanupV3Tests: XCTestCase {
         } catch let error as TypingLMInstaller.InstallError {
             XCTAssertEqual(error, .checksumMismatch)
         }
-        XCTAssertFalse(fm.fileExists(atPath: TypingLMInstaller.partialURL(for: other, in: root).path))
+        XCTAssertFalse(fm.fileExists(atPath: TypingLMModelStore.partialURL(for: other, in: root).path))
         assertNothingInstalled("wrong digest")
 
         // 3. A zip with anything beside the release's four entries unpacks nothing.
@@ -912,12 +912,10 @@ final class CleanupV3Tests: XCTestCase {
         let installSeconds = CACurrentMediaTime() - started
         let installed = try XCTUnwrap(TypingLMModelStore.installed(in: target, release: release, requiresMarker: true))
         XCTAssertEqual(installed.model.lastPathComponent, release.compiledName)
-        // 16-bit weights, so the keyboard's first load fits even a 6 GB iPhone's 131 MB
-        // keyboard, just opened or after it has dictated.
+        // 16-bit weights, so a first load fits even the lowest keyboard limit it runs under.
         XCTAssertEqual(installed.quantization, "fp16")
         let mb = TypingLMBudget.megabyte
-        XCTAssertTrue(TypingLMBudget.allowsLoad(footprint: 33 * mb, available: 98 * mb, firstLoad: true, quantization: installed.quantization))
-        XCTAssertTrue(TypingLMBudget.allowsLoad(footprint: 56 * mb, available: 75 * mb, firstLoad: true, quantization: installed.quantization))
+        XCTAssertTrue(TypingLMBudget.allowsLoad(footprint: 24 * mb, available: 43 * mb, firstLoad: true, quantization: installed.quantization))
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: target.path)),
             [release.compiledName, "tokenizer.json", "tokenizer.hxtk", "metadata.json", "LICENSES.md", ".complete"]

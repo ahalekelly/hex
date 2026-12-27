@@ -83,10 +83,12 @@ each page's title lined up with its cards' leading edge. An iPhone (compact widt
   punctuation keys, Quick accents, ABC under the
   emoji key, Key colors (its Color menu below the switch while it's on) and Join the
   keyboard when unfolded (only on a foldable iPhone, `FullKeyboardView.isFoldable`);
-  **Typing**: Smart context autocorrect (on until turned off on 6 GB+ iPhones, where the app
+  **Typing**: Smart context autocorrect (on until turned off on iPhones whose keyboard gets
+  67 MB or more, where the app
   auto-downloads its typing model over Wi-Fi; below it while it is on, or while its model is
   on the iPhone: where the model stands and Download, Cancel, Try again or Remove; greyed,
-  with "Needs an iPhone with 6 GB of memory", where it can't run), Adaptive touch (on until
+  with the keyboard's limit and what the model needs, where it can't run, or with what to do
+  before the keyboard has measured its limit), Adaptive touch (on until
   turned off; below it while it is on, its status, Shift key targets — on until turned off —
   and Reset touch learning), Two-thumb selection, Trackpad haptics (on until turned off),
   Steadier key haptics (on until turned off), Delete swiped words letter by letter, Hide word

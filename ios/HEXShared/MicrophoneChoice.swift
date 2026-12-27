@@ -2,9 +2,10 @@ import AVFAudio
 
 /// Settings › Dictation › Microphone: what dictation records from while a car, headset or
 /// headphones are connected. The app's recorder and the keyboard's capture page both follow it.
+/// The keyboard's own recording puts Bluetooth headphones into call audio whichever microphone
+/// records, because WebKit's capture session allows it.
 nonisolated enum MicrophoneChoice: String, CaseIterable, Sendable {
-    /// A wired or USB headset's microphone, the car's in CarPlay, otherwise the iPhone's:
-    /// Bluetooth headphones keep playing at full quality, and nothing waits for call audio.
+    /// A wired or USB headset's microphone, the car's in CarPlay, otherwise the iPhone's.
     case automatic
     /// Always the iPhone's own microphone.
     case iPhone
@@ -23,7 +24,7 @@ nonisolated enum MicrophoneChoice: String, CaseIterable, Sendable {
     var detail: String {
         switch self {
         case .automatic: String(localized: "Car mic in CarPlay, otherwise iPhone")
-        case .iPhone: String(localized: "Keeps music playing and starts faster")
+        case .iPhone: String(localized: "Always the iPhone's own microphone")
         case .bluetooth: String(localized: "AirPods and car mics, in call quality")
         }
     }

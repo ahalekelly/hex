@@ -6,6 +6,7 @@ struct PrivacySettingsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var learnTyping = TypingJournalSettings().isEnabled
     @State private var typingLogs = TypingLogSettings().isEnabled
+    @State private var shareDiagnostics = KeyboardMemoryReports().isEnabled
     @State private var showTypingLogs = false
     @State private var confirmingTypingLogs = SettingsSnapshotFixture.confirmsTypingLogs
 
@@ -14,7 +15,7 @@ struct PrivacySettingsPage: View {
             HStack(spacing: 7) {
                 Image(systemName: "lock.fill")
                     .font(.caption.weight(.medium))
-                Text("Everything stays on this iPhone")
+                Text("Dictation audio goes to your transcription service. Typing data stays on this iPhone.")
                     .font(.subheadline)
             }
             .foregroundStyle(HexTheme.textMuted)
@@ -76,6 +77,13 @@ struct PrivacySettingsPage: View {
                     }
                     .buttonStyle(.plain)
                 }
+
+                SettingsDivider()
+                SettingsToggleRow(
+                    title: String(localized: "Share diagnostics"),
+                    detail: String(localized: "Shares keyboard memory use with Hex Cloud’s developer. On iOS 27 and later, also shares technical details about crashes and memory or CPU limits. Never what you type or say."),
+                    isOn: $shareDiagnostics
+                )
             }
 
             // What Send feedback sends, and when (FeedbackForm; the website's policy says the same).
@@ -107,9 +115,13 @@ struct PrivacySettingsPage: View {
         .onChange(of: typingLogs) { _, enabled in
             TypingLogSettings().isEnabled = enabled
         }
+        .onChange(of: shareDiagnostics) { _, enabled in
+            KeyboardMemoryReports().isEnabled = enabled
+        }
         .onAppear {
             learnTyping = TypingJournalSettings().isEnabled
             typingLogs = TypingLogSettings().isEnabled
+            shareDiagnostics = KeyboardMemoryReports().isEnabled
         }
     }
 }

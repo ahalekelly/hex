@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UIKit
 import XCTest
 @testable import HEX
@@ -84,20 +85,23 @@ final class SettingsHierarchyTests: XCTestCase {
         XCTAssertTrue(FullKeyboardSettings(defaults: defaults).coreHapticsKeyTicks)
 
         // The line under the switch, state by state, with the release's own size.
-        func line(_ state: TypingLMDownload.State, installed: Int64? = nil, eligible: Bool = true) -> String {
-            SmartContextStatus.line(eligible: eligible, state: state, installedBytes: installed)
+        func line(_ state: TypingLMDownload.State, installed: Int64? = nil, keyboardLimit: Int? = TypingLMBudget.requiredLimit) -> String {
+            SmartContextStatus.line(keyboardLimit: keyboardLimit, state: state, installedBytes: installed)
         }
         XCTAssertEqual(line(.idle), "Not downloaded · 69.5\u{00A0}MB")
         XCTAssertEqual(
-            SmartContextStatus.line(eligible: true, state: .idle, installedBytes: nil, downloadBytes: 35_000_000),
+            SmartContextStatus.line(keyboardLimit: TypingLMBudget.requiredLimit, state: .idle, installedBytes: nil, downloadBytes: 35_000_000),
             "Not downloaded · 35\u{00A0}MB"
         )
         XCTAssertEqual(line(.downloading(0.4)), "Downloading…")
         XCTAssertEqual(line(.preparing), "Preparing model…")
         XCTAssertEqual(line(.idle, installed: 72_000_000), "Ready")
         XCTAssertEqual(line(.failed("It didn't download."), installed: nil), "It didn't download.")
-        XCTAssertEqual(line(.idle, eligible: false), "Needs an iPhone with 6 GB of memory")
-        XCTAssertEqual(line(.downloading(0.4), eligible: false), "Needs an iPhone with 6 GB of memory")
+        XCTAssertEqual(
+            line(.downloading(0.4), keyboardLimit: TypingLMBudget.requiredLimit - 1),
+            "This iPhone's keyboard has 66 MB; the typing model needs 67 MB."
+        )
+        XCTAssertEqual(line(.idle, keyboardLimit: nil), "Use the Hex keyboard once with Full Access, then check back here.")
 
         // The release Hex downloads is one pinned file from Hex's own releases.
         let release = TypingLMModelStore.release
@@ -105,8 +109,8 @@ final class SettingsHierarchyTests: XCTestCase {
         XCTAssertEqual(release.bytes, 69_548_524)
         XCTAssertEqual(release.sha256.count, 64)
         // Room for the zip, what it unpacks to and the compiled copy at once.
-        XCTAssertGreaterThanOrEqual(TypingLMInstaller.freeSpaceNeeded, 300_000_000)
-        XCTAssertGreaterThan(TypingLMInstaller.freeSpaceNeeded, 3 * release.bytes)
+        XCTAssertGreaterThanOrEqual(TypingLMModelStore.freeSpaceNeeded, 300_000_000)
+        XCTAssertGreaterThan(TypingLMModelStore.freeSpaceNeeded, 3 * release.bytes)
         XCTAssertTrue(release.compiledName.hasSuffix(".mlmodelc"))
         XCTAssertEqual(TypingLMModelStore.archiveEntries, ["HexTypingLM.mlpackage", "tokenizer.json", "metadata.json", "LICENSES.md"])
     }
@@ -125,21 +129,22 @@ final class SettingsHierarchyTests: XCTestCase {
             network: SpeechModelDownloadNetwork,
             eligible: Bool = true,
             installed: Bool = false,
-            freeBytes: Int64? = TypingLMInstaller.freeSpaceNeeded
+            freeBytes: Int64? = TypingLMModelStore.freeSpaceNeeded
         ) -> TypingLMDownload {
             TypingLMDownload(
                 defaults: defaults,
                 network: network,
-                isEligible: { eligible },
+                keyboardLimit: { eligible ? TypingLMBudget.requiredLimit : TypingLMBudget.requiredLimit - 1 },
                 isInstalled: { installed },
                 freeBytes: { freeBytes },
+                hasStoredDownload: { false },
                 mayAutoDownloadInProcess: { true },
                 install: holdOpen,
                 remove: { 72_000_000 }
             )
         }
 
-        // Ineligible (< 5 GB RAM) iPhone never auto-starts.
+        // An iPhone whose keyboard has too little memory never auto-starts.
         let wifi = SpeechModelDownloadNetwork(defaults: defaults, isUnmetered: true, watchesConnection: false)
         let ineligible = makeDownloader(network: wifi, eligible: false)
         ineligible.startAutomaticallyIfNeeded()
@@ -151,7 +156,7 @@ final class SettingsHierarchyTests: XCTestCase {
         XCTAssertEqual(installed.state, .idle)
 
         // Tight disk space (< 300 MB) stays quietly at .idle for auto, fails loudly for manual start.
-        let tight = makeDownloader(network: wifi, freeBytes: TypingLMInstaller.freeSpaceNeeded - 1)
+        let tight = makeDownloader(network: wifi, freeBytes: TypingLMModelStore.freeSpaceNeeded - 1)
         tight.startAutomaticallyIfNeeded()
         XCTAssertEqual(tight.state, .idle)
         tight.start()
@@ -192,14 +197,14 @@ final class SettingsHierarchyTests: XCTestCase {
 
         // Manual Remove persists across instances until Download or re-enabling the switch.
         XCTAssertEqual(dl.removeDownload(), 72_000_000)
-        XCTAssertTrue(defaults.bool(forKey: TypingLMDownload.removedByUserKey))
+        XCTAssertTrue(defaults.bool(forKey: TypingLMModelStore.removedByUserKey))
         let nextLaunch = makeDownloader(network: wifi)
         defer { nextLaunch.cancel() }
         nextLaunch.startAutomaticallyIfNeeded()
         XCTAssertEqual(nextLaunch.state, .idle, "Remove prevents auto re-download across launches")
 
         nextLaunch.switchTurnedOn()
-        XCTAssertFalse(defaults.bool(forKey: TypingLMDownload.removedByUserKey))
+        XCTAssertFalse(defaults.bool(forKey: TypingLMModelStore.removedByUserKey))
         XCTAssertEqual(nextLaunch.state, .downloading(0), "re-enabling switch clears Remove guard")
         nextLaunch.switchTurnedOff()
         XCTAssertEqual(nextLaunch.state, .idle)
@@ -207,10 +212,63 @@ final class SettingsHierarchyTests: XCTestCase {
         // Manual Download also clears Remove guard.
         _ = nextLaunch.removeDownload()
         nextLaunch.start()
-        XCTAssertFalse(defaults.bool(forKey: TypingLMDownload.removedByUserKey))
+        XCTAssertFalse(defaults.bool(forKey: TypingLMModelStore.removedByUserKey))
         XCTAssertEqual(nextLaunch.state, .downloading(0))
         nextLaunch.cancel()
     }
+
+    @MainActor
+    func testTypingLMDownloadInstallsTheKeyboardsDownloadOffWiFi() {
+        let download = TypingLMDownload(
+            defaults: defaults,
+            network: SpeechModelDownloadNetwork(defaults: defaults, isUnmetered: false, watchesConnection: false),
+            keyboardLimit: { TypingLMBudget.requiredLimit },
+            isInstalled: { false },
+            freeBytes: { TypingLMModelStore.freeSpaceNeeded },
+            hasStoredDownload: { true },
+            mayAutoDownloadInProcess: { true },
+            install: { _, _ in try await Task.sleep(for: .seconds(30)) }
+        )
+        defer { download.cancel() }
+        download.startAutomaticallyIfNeeded()
+        XCTAssertEqual(download.state, .downloading(0))
+    }
+
+    /// Unpacking and compiling don't stop when cancelled; the next install must not share the
+    /// zip and staging folder with one still running.
+    @MainActor
+    func testTypingLMDownloadWaitsForAStoppedInstallToLetGo() async {
+        let compiling = UncancellableGate()
+        let (starts, started) = AsyncStream.makeStream(of: Int.self)
+        let runs = OSAllocatedUnfairLock(initialState: 0)
+        let download = TypingLMDownload(
+            defaults: defaults,
+            network: SpeechModelDownloadNetwork(defaults: defaults, isUnmetered: true, watchesConnection: false),
+            keyboardLimit: { TypingLMBudget.requiredLimit },
+            isInstalled: { false },
+            freeBytes: { TypingLMModelStore.freeSpaceNeeded },
+            hasStoredDownload: { false },
+            mayAutoDownloadInProcess: { true },
+            install: { _, _ in
+                let run = runs.withLock { $0 += 1; return $0 }
+                started.yield(run)
+                if run == 1 { await compiling.wait() }
+            }
+        )
+        var iterator = starts.makeAsyncIterator()
+        download.start()
+        let first = await iterator.next()
+        XCTAssertEqual(first, 1)
+        download.cancel()
+        download.start()
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(runs.withLock { $0 }, 1, "the second install waits for the first")
+        compiling.open()
+        let second = await iterator.next()
+        XCTAssertEqual(second, 2)
+        download.cancel()
+    }
+
     // MARK: - What's new
 
     private func list(_ version: String) -> WhatsNewRelease {
@@ -329,5 +387,32 @@ final class SettingsHierarchyTests: XCTestCase {
             HexLinks.appStoreReview.absoluteString,
             "itms-apps://itunes.apple.com/app/id6836837368?action=write-review"
         )
+    }
+}
+
+/// A wait that, like a compile under way, ignores cancellation.
+private final class UncancellableGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock {
+                if isOpen { return true }
+                waiting = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let continuation: CheckedContinuation<Void, Never>? = lock.withLock {
+            isOpen = true
+            defer { waiting = nil }
+            return waiting
+        }
+        continuation?.resume()
     }
 }
