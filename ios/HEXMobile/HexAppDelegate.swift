@@ -1,11 +1,35 @@
+import SwiftUI
 import UIKit
+import UserNotifications
 
 @MainActor
-final class HexAppDelegate: NSObject, UIApplicationDelegate {
+final class HexAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, ObservableObject {
+    /// Set by a tap on `KeyboardRemoval`'s notification, until the setup sheet opens.
+    @Published var opensSetup = false
     private var installing = UIBackgroundTaskIdentifier.invalid
     /// Every wake's completion handler, called once the install it waits for ends: iOS may
     /// wake Hex again before an install ends.
     private var eventsHandled: [() -> Void] = []
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    /// `KeyboardRemoval`'s is the only notification Hex posts.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            Task { @MainActor in opensSetup = true }
+        }
+        completionHandler()
+    }
 
     /// iOS launches or wakes Hex in the background when a request the keyboard started finishes
     /// while the keyboard isn't running, or when its own does (`HexOwnWake`). For either daily
@@ -26,6 +50,7 @@ final class HexAppDelegate: NSObject, UIApplicationDelegate {
                     await withCheckedContinuation { delivered in HexWake.finishInApp { delivered.resume() } }
                 }
                 await HexOwnWake.shared.requestNext()
+                KeyboardRemoval.check()
                 try? await Task.sleep(for: .seconds(10))
                 completionHandler()
             }

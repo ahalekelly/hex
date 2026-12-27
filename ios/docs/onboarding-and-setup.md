@@ -86,6 +86,14 @@ foreground (it changes only in Settings), from a keyboard process no older
 than the one that last saw it on. Otherwise the sheet says "Not confirmed
 yet" with "Switch to Hex below to confirm." under it, and focuses the field.
 
+iOS can drop Hex from the enabled keyboards while an update installs, with
+Full Access left on. Each time Hex opens or a daily wake runs it, it looks for
+itself among them (`KeyboardRemoval`). Once gone, it posts one notification,
+which opens the setup sheet, and Home shows **Hex was removed from your
+keyboards** until it's back. iOS asks to allow notifications the first time
+Home shows with the keyboard ready. The list and what follows from it never
+leave the iPhone.
+
 ## Opening Hex
 
 SwiftUI `Link`, `openURL`, and `extensionContext.open`

@@ -96,9 +96,16 @@ struct PrivacySettingsPage: View {
                     .padding(.horizontal, 16)
             }
 
-            // The one request Hex makes by itself, said as Android's Privacy page says its
-            // update check: the model downloads (Parakeet's files, from Hugging Face).
+            // The requests Hex makes by itself, said as Android's Privacy page says its update
+            // check: the model downloads (Parakeet's files, from Hugging Face), and the wakes
+            // (HexWake, HexOwnWake).
             Text("Hex downloads its own speech models from Hugging Face; that request carries nothing about you or what you say, though Hugging Face sees your internet address, as with any website.")
+                .font(.footnote)
+                .foregroundStyle(HexTheme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+
+            Text("Once or twice a day, Hex makes a small request to GitHub so that iOS wakes it to check on its keyboard. It carries nothing about you or what you type, though GitHub sees your internet address.")
                 .font(.footnote)
                 .foregroundStyle(HexTheme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

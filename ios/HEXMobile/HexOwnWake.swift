@@ -18,11 +18,13 @@ nonisolated final class HexOwnWake: NSObject, URLSessionDownloadDelegate, Sendab
         return URLSession(configuration: configuration, delegate: shared, delegateQueue: nil)
     }()
 
-    /// While sharing is on, asks for the next wake unless one is pending. Also connects to the
-    /// session, which then delivers a finished request's events.
+    /// While a wake has a use (sharing is on, or Hex may notify of a removed keyboard), asks for
+    /// the next unless one is pending. Also connects to the session, which then delivers a
+    /// finished request's events.
     func requestNext() async {
         let pending = await Self.session.allTasks.contains { $0.state != .completed }
-        guard KeyboardMemoryReports().isEnabled, !pending else { return }
+        guard !pending else { return }
+        if !KeyboardMemoryReports().isEnabled, await !KeyboardRemoval.canNotify() { return }
         var request = URLRequest(url: TypingLMModelStore.release.downloadURL)
         request.httpMethod = "HEAD"
         let task = Self.session.downloadTask(with: request)
