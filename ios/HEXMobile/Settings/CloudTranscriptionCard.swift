@@ -89,12 +89,14 @@ struct CloudTranscriptionCard: View {
     }
 }
 
-/// One key: a secure field and Save until it is saved, then Remove.
+/// One key: a secure field and Save until it is saved, then Remove. Save stores a key only once
+/// the provider takes it.
 private struct CloudKeyRow: View {
     let slot: CloudKey
     let title: String
     let detail: String?
     @State private var saved = false
+    @State private var checking = false
     @State private var draft = ""
     @State private var error: String?
 
@@ -115,11 +117,14 @@ private struct CloudKeyRow: View {
                         .autocorrectionDisabled()
                         .submitLabel(.done)
                         .onSubmit(save)
+                        .disabled(checking)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 38)
                         .background(HexTheme.layer01, in: RoundedRectangle(cornerRadius: HexTheme.controlRadius, style: .continuous))
                     Button(String(localized: "Save"), action: save)
-                        .disabled(trimmedDraft.isEmpty)
+                        .disabled(trimmedDraft.isEmpty || checking)
+                        .opacity(checking ? 0 : 1)
+                        .overlay { if checking { ProgressView() } }
                 }
             }
             if let error {
@@ -133,8 +138,9 @@ private struct CloudKeyRow: View {
         .onAppear { update {} }
     }
 
-    /// The row's detail: when a spent free key refills, else what the key is for.
+    /// The row's detail: the check, when a spent free key refills, Saved, else what the key is for.
     private var status: String? {
+        if checking { return String(localized: "Checking with \(slot.provider.name)…") }
         if saved, let until = MAIQuota().spentUntil(slot) {
             return String(localized: "Free minutes used up until \(until.formatted(date: .abbreviated, time: .omitted)).")
         }
@@ -146,11 +152,28 @@ private struct CloudKeyRow: View {
     }
 
     private func save() {
-        guard !trimmedDraft.isEmpty else { return }
         let key = trimmedDraft
-        update {
-            try slot.save(key)
-            draft = ""
+        guard !key.isEmpty, !checking else { return }
+        checking = true
+        error = nil
+        Task {
+            defer { checking = false }
+            do {
+                try await CloudTranscription.check(key, provider: slot.provider)
+            } catch CloudTranscriptionFailure.rejectedKey(.mai) {
+                error = String(localized: "MAI-Transcribe rejected this key. Check that you copied all of it and that its Azure resource is in West US 2.")
+                return
+            } catch CloudTranscriptionFailure.rejectedKey(.openRouter) {
+                error = String(localized: "OpenRouter rejected this key. Check that you copied all of it.")
+                return
+            } catch {
+                self.error = String(localized: "Hex couldn't check this key with \(slot.provider.name). Check your connection and try again.")
+                return
+            }
+            update {
+                try slot.save(key)
+                draft = ""
+            }
         }
     }
 
