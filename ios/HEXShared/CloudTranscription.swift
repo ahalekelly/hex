@@ -160,9 +160,10 @@ nonisolated enum CloudTranscription {
         FileManager.default.temporaryDirectory.appendingPathComponent("cloud-\(UUID().uuidString).\(pathExtension)")
     }
 
-    /// Uploads `body`. No connection is `offline`, which the keyboard resends once back
-    /// online; any other network failure (a timeout, TLS, a captive portal) is the provider's.
-    static func send(_ request: URLRequest, body: URL, provider: CloudProvider) async throws -> (Data, HTTPURLResponse) {
+    /// Uploads `body`, counting each failed attempt in the keyboard's diagnostics reports. No
+    /// connection is `offline`, which the keyboard resends once back online; any other network
+    /// failure (a timeout, TLS, a captive portal) is the provider's.
+    static func send(_ request: URLRequest, body: URL, key: CloudKey) async throws -> (Data, HTTPURLResponse) {
         do {
             let (data, response): (Data, URLResponse)
             do {
@@ -172,14 +173,17 @@ nonisolated enum CloudTranscription {
                 // never resends a POST; a fresh connection goes through.
                 (data, response) = try await session.upload(for: request, fromFile: body)
             }
-            guard let http = response as? HTTPURLResponse else { throw CloudTranscriptionFailure.unavailable(provider, status: nil) }
+            guard let http = response as? HTTPURLResponse else { throw CloudTranscriptionFailure.unavailable(key.provider, status: nil) }
+            if !(200..<300).contains(http.statusCode) { KeyboardMemoryReports.countCloudError(key, "http\(http.statusCode)") }
             return (data, http)
         } catch let error as URLError {
             switch error.code {
             case .cancelled: throw CancellationError()
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
-                throw CloudTranscriptionFailure.offline(provider)
-            default: throw CloudTranscriptionFailure.unavailable(provider, status: nil)
+                throw CloudTranscriptionFailure.offline(key.provider)
+            default:
+                KeyboardMemoryReports.countCloudError(key, "url\(error.code.rawValue)")
+                throw CloudTranscriptionFailure.unavailable(key.provider, status: nil)
             }
         }
     }
@@ -208,12 +212,12 @@ nonisolated enum MAITranscription {
         defer { try? FileManager.default.removeItem(at: body) }
         let definition = definition(phrases: phrases, verbatim: verbatim, censorsSwears: censorsSwears)
         try writeBody(to: body, upload: upload, boundary: boundary, definition: definition)
-        let (slot, data, response) = try await sendTryingKeys(keys) { key in
+        let (slot, data, response) = try await sendTryingKeys(keys) { slot, key in
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
             request.setValue(key, forHTTPHeaderField: "Ocp-Apim-Subscription-Key")
             request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-            return try await CloudTranscription.send(request, body: body, provider: .mai)
+            return try await CloudTranscription.send(request, body: body, key: slot)
         }
         switch response.statusCode {
         case 200..<300:
@@ -236,13 +240,13 @@ nonisolated enum MAITranscription {
         _ keys: [(slot: CloudKey, key: String)],
         quota: MAIQuota = MAIQuota(),
         now: Date = Date(),
-        send: (String) async throws -> (Data, HTTPURLResponse)
+        send: (CloudKey, String) async throws -> (Data, HTTPURLResponse)
     ) async throws -> (CloudKey, Data, HTTPURLResponse) {
         let usable = keys.enumerated().filter { index, key in
             index == keys.count - 1 || quota.spentUntil(key.slot, now: now) == nil
         }.map(\.element)
         for (index, key) in usable.enumerated() {
-            let (data, response) = try await send(key.key)
+            let (data, response) = try await send(key.slot, key.key)
             if response.statusCode == 403 && key.slot == .maiFree {
                 quota.markSpent(key.slot, until: MAIQuota.refill(retryAfter: response.value(forHTTPHeaderField: "Retry-After"), now: now))
             }
@@ -324,7 +328,7 @@ nonisolated enum OpenRouterTranscription {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await sendNamingLanguage(model: model) { verbose in
             try writeBody(to: body, upload: upload, model: model, language: language, verbose: verbose)
-            return try await CloudTranscription.send(request, body: body, provider: .openRouter)
+            return try await CloudTranscription.send(request, body: body, key: .openRouter)
         }
         switch response.statusCode {
         case 200..<300:
