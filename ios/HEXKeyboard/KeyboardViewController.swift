@@ -419,12 +419,12 @@ final class KeyboardViewController: UIInputViewController {
     /// Between `textWillChange` and `textDidChange`, UIKit replaces the state behind the proxy on
     /// another thread, without a lock. A read at that moment crashes in `_UITextDocumentInterface`
     /// at 0x400000000000bad0. `textWillChange` returns just before the replacement, and nothing
-    /// says when it's done, so the first read after it gives UIKit 1 ms: far more than it needs,
-    /// but not a guarantee.
+    /// says when it's done, so the first read after it gives UIKit's thread 20 ms (on a busy
+    /// machine, 1 ms isn't enough). Typing doesn't trigger the wait; opening the keyboard can.
     override var textDocumentProxy: UITextDocumentProxy {
         if textStateIsChanging {
             textStateIsChanging = false
-            usleep(1_000)
+            usleep(20_000)
         }
         return super.textDocumentProxy
     }
