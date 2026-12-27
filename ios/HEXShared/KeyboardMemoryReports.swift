@@ -314,16 +314,16 @@ nonisolated struct KeyboardMemoryReports {
     private struct Report: Encodable {
         let install: String
         let hexWokenAt: Double?
-        let model: String = Self.machine
+        let model: String = KeyboardMemoryReports.machine
         let system: String = ProcessInfo.processInfo.operatingSystemVersionString
         let build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         let physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory
+    }
 
-        /// The hardware model, as "iPhone14,5".
-        private static var machine: String {
-            var info = utsname()
-            uname(&info)
-            return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        }
+    /// The hardware model, as "iPhone14,5".
+    static var machine: String {
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 }

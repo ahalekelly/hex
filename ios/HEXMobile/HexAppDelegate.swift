@@ -51,6 +51,7 @@ final class HexAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationC
                 }
                 await HexOwnWake.shared.requestNext()
                 KeyboardRemoval.check()
+                Task { await KeyboardCheckIn.sendIfDue() }
                 try? await Task.sleep(for: .seconds(10))
                 completionHandler()
             }
