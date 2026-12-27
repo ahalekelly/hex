@@ -332,18 +332,21 @@ nonisolated enum TranscriptFormatter {
         var stop = chars.count - 1
         while stop >= 0, "\"”’')]」』）".contains(chars[stop]) { stop -= 1 }
         guard stop >= 0, ".。．｡".contains(chars[stop]) else { return line }
-        if chars[stop] == "." {
-            var start = stop
-            while start > 0, !chars[start - 1].isWhitespace { start -= 1 }
-            let word = String(chars[start..<stop]).lowercased()
-            let initials = word.split(separator: ".", omittingEmptySubsequences: false)
-            let isInitialism = initials.count >= 2 && initials.allSatisfy { $0.count == 1 && $0.first!.isLetter }
-            if word.hasSuffix(".") || isInitialism || abbreviations.contains(word) {
-                return line
-            }
+        if chars[stop] == ".", (stop > 0 && chars[stop - 1] == ".") || endsAbbreviation(chars, at: stop) {
+            return line
         }
         chars.remove(at: stop)
         return String(chars)
+    }
+
+    /// Whether the full stop at `stop` belongs to an abbreviation ("etc.") or an initialism ("U.S.").
+    private static func endsAbbreviation(_ chars: [Character], at stop: Int) -> Bool {
+        var start = stop
+        while start > 0, !chars[start - 1].isWhitespace { start -= 1 }
+        let word = String(chars[start..<stop].drop { "\"“‘'([".contains($0) }).lowercased()
+        let initials = word.split(separator: ".", omittingEmptySubsequences: false)
+        let isInitialism = initials.count >= 2 && initials.allSatisfy { $0.count == 1 && $0.first!.isLetter }
+        return isInitialism || abbreviations.contains(word)
     }
 
     /// What may end a sentence already: its mark, or a closing quote or bracket after one. A
@@ -641,7 +644,8 @@ nonisolated enum TranscriptFormatter {
 
     /// Abbreviations whose full stop ends no sentence ("Dr. Patel").
     private static let abbreviations: Set<String> = [
-        "mr", "mrs", "ms", "dr", "st", "jr", "sr", "prof", "vs", "etc", "inc", "ltd", "approx", "e.g", "i.e",
+        "mr", "mrs", "ms", "dr", "st", "jr", "sr", "prof", "vs", "etc", "inc", "ltd", "corp", "co", "dept", "approx",
+        "ave", "ft", "lb", "oz", "min", "hr", "e.g", "i.e",
     ]
 
     /// `line`'s sentences, each with its mark; one sentence or none returns `[line]`.
@@ -719,8 +723,8 @@ nonisolated enum TranscriptFormatter {
     }
 
     /// Capitalizes the first letter of each sentence: at the start, after a line break, or
-    /// after ".", "!" or "?" and a space. A full stop inside a word ("gmail.com", "e.g.")
-    /// starts nothing, and an address keeps its case.
+    /// after ".", "!" or "?" and a space. A full stop inside a word ("gmail.com") or ending an
+    /// abbreviation ("etc.") starts nothing, and an address keeps its case.
     private static func capitalizeSentenceStarts(in text: String) -> String {
         var chars = Array(text)
         var capitalizeNext = true
@@ -739,7 +743,7 @@ nonisolated enum TranscriptFormatter {
                 capitalizeNext = true
                 endedSentence = false
             } else if ".!?".contains(ch) {
-                endedSentence = true
+                endedSentence = ch != "." || !endsAbbreviation(chars, at: index)
                 capitalizeNext = false
             } else if ch.isWhitespace {
                 if endedSentence {

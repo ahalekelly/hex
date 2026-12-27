@@ -1,10 +1,11 @@
 import Foundation
+import os
 
 /// Settings › Labs › Smart context autocorrect's typing model: one multilingual language model
 /// that reads the sentence before the word being typed. Hex downloads it as one pinned release
-/// asset and gets it ready (`TypingLMDownload`, in the app only: the keyboard makes no network
-/// requests and compiles nothing); the keyboard loads what is in the App Group
-/// (`KeyboardNeuralLM`) and types exactly as before whenever it isn't there.
+/// asset and gets it ready (`TypingLMDownload`; the keyboard may start the download,
+/// `TypingLMBackgroundDownload`, but compiles nothing); the keyboard loads what is in the App
+/// Group (`KeyboardNeuralLM`) and types exactly as before whenever it isn't there.
 nonisolated enum TypingLMModelStore {
     /// The release asset Hex downloads, pinned by size and SHA-256.
     struct Release: Equatable, Sendable {
@@ -50,6 +51,23 @@ nonisolated enum TypingLMModelStore {
     /// Written last, holding the release's digest: the keyboard loads only a marked folder.
     static let completeMarker = ".complete"
 
+    /// Persisted when the user taps Remove so neither Hex nor the keyboard downloads the model
+    /// by itself until they tap Download, Try again, or switch Smart context autocorrect back on.
+    static let removedByUserKey = "experiments.smartContextAutocorrect.removed"
+
+    /// In the App Group: how the last download went while the model isn't installed, for the
+    /// keyboard's memory reports: "downloading", "stored" (waiting for Hex to install it), or
+    /// "failed:" with the HTTP status ("http404"), the URL error code ("url-1009"), "size" (a
+    /// response that isn't the release, such as a captive portal's page) or "install".
+    static let downloadStateKey = "experiments.smartContextAutocorrect.download"
+
+    static func recordDownload(_ state: String?) {
+        KeyboardBridge.sharedDefaults?.set(state, forKey: downloadStateKey)
+    }
+
+    /// The download, in every build's system log.
+    static let log = Logger(subsystem: "akelly.hex.mobile", category: "typing-model")
+
     /// What the release's zip holds at its top level, and nothing else.
     static let archiveEntries = [packageName, tokenizerName, metadataName, licensesName]
 
@@ -77,6 +95,22 @@ nonisolated enum TypingLMModelStore {
     static var directory: URL {
         overrideDirectory ?? modelsRoot.appendingPathComponent(folderName, isDirectory: true)
     }
+
+    /// Where a download of `release`'s zip goes, resumed from where it stopped.
+    static func partialURL(for release: Release = release, in root: URL = modelsRoot) -> URL {
+        root.appendingPathComponent("\(release.asset).partial", isDirectory: false)
+    }
+
+    /// When a whole download that waits to be installed was stored; nil without one.
+    static func downloadedArchiveDate() -> Date? {
+        guard let values = try? partialURL().resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              values.fileSize.map(Int64.init) == release.bytes else { return nil }
+        return values.contentModificationDate
+    }
+
+    /// Free space a download needs: the zip (70 MB), what it unpacks to (79 MB) and the
+    /// compiled copy (72 MB) are all there for a moment, 221 MB, with room to spare.
+    static let freeSpaceNeeded: Int64 = 300_000_000
 
     /// Creates `root`, out of backups (the model downloads again).
     static func prepareRoot(_ root: URL = modelsRoot) throws {
@@ -144,39 +178,51 @@ nonisolated enum TypingLMModelStore {
     }
 }
 
-/// The iPhones the typing model runs on: 6 GB of memory or more (they report about 5.5 GB),
-/// the same line as the keyboard's speech model (`KeyboardParakeetSettings.fits`). A 4 GB
-/// iPhone's keyboard gets 60 to 70 MB in all, and keeps the typing models it has.
+/// The iPhones the typing model runs on: those whose keyboard iOS gives enough memory, as the
+/// keyboard measured it. An iPhone's own memory doesn't say: on iOS 27 a 6 GB iPhone's
+/// keyboard gets 77 MB and an 8 GB one's 177 MB.
 nonisolated enum TypingLMHardwareGate {
-    static let minimumPhysicalMemory: UInt64 = 5_000_000_000
+    /// Nil until the keyboard first opens with Full Access; the simulator's has no limit.
+    static var keyboardLimit: Int? {
+        #if targetEnvironment(simulator)
+        .max
+        #else
+        KeyboardParakeetSettings().keyboardLimit
+        #endif
+    }
 
-    static func isEligible(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Bool {
-        physicalMemory >= minimumPhysicalMemory
+    static func isEligible(keyboardLimit: Int? = TypingLMHardwareGate.keyboardLimit) -> Bool {
+        guard let keyboardLimit else { return false }
+        return keyboardLimit >= TypingLMBudget.requiredLimit
     }
 }
 
-/// What the typing model may cost the keyboard, whose memory iOS limits (131 to 177 MB on the
-/// iPhones that run it). Measured on a Mac with the trained weights, `.cpuAndNeuralEngine`:
-/// loaded, the model adds 13 MB to the footprint (its weights sit with the Neural Engine,
-/// outside the limit). The first load in a process is another matter: Core ML keeps its compiled
-/// copy in each process's own Caches, so the keyboard's first load compiles again whatever Hex
-/// did, and rises 21 MB with the release's 16-bit weights but 129 MB with 8-bit ones
-/// (`firstLoadRise`): those would fit only a keyboard with the highest limit that has just
-/// opened (33 MB of 177), which is why the release is not packed that way. A load that iOS
-/// ends anyway is not tried again (`KeyboardNeuralLM.interruptedFor`).
+/// What the typing model may cost the keyboard, whose memory iOS limits. On an iPhone 16 Pro
+/// the keyboard holds at most 24 MB without the model and the loaded model adds up to 27 MB
+/// (13 MB on a Mac), its weights being with the Neural Engine, outside the limit. The first
+/// load in a process, measured on a Mac with the trained weights and `.cpuAndNeuralEngine`,
+/// is another matter: Core ML keeps its compiled copy in each process's own Caches, so the
+/// keyboard's first load compiles again whatever Hex did, and rises 21 MB with the release's
+/// 16-bit weights but 129 MB with 8-bit ones (`firstLoadRise`): those would fit only a
+/// keyboard with the highest limit that has just opened (33 MB of 177), which is why the
+/// release is not packed that way. A load that iOS ends anyway is not tried again
+/// (`KeyboardNeuralLM.interruptedFor`).
 nonisolated enum TypingLMBudget {
     static let megabyte = 1_048_576
-    /// The keyboard limit below which it never loads, as the speech model's.
-    static var requiredLimit: Int { KeyboardParakeetBudget.requiredLimit }
-    /// Room left (`os_proc_available_memory`) before a load Core ML has compiled here before:
-    /// its 13 MB, the keyboard's own growth, and the 24 MB a transcription keeps.
-    static let loadHeadroom = 48 * megabyte
-    /// Room that must stay once it is loaded; with less, it is let go again.
-    static let loadedHeadroom = 24 * megabyte
+    /// The keyboard without the model.
+    static let keyboardFootprint = 24 * megabyte
+    static let loadedCost = 27 * megabyte
+    /// Room that must stay once it is loaded, for the keyboard's brief peaks (14 MB above its
+    /// footprint in its first hours); with less, it is let go again.
+    static let loadedHeadroom = 16 * megabyte
+    /// Room left (`os_proc_available_memory`) before a load Core ML has compiled here before.
+    static let loadHeadroom = loadedCost + loadedHeadroom
+    /// The keyboard limit below which it never loads.
+    static let requiredLimit = keyboardFootprint + loadHeadroom
     /// On top of a first load's rise.
     static let firstLoadMargin = 8 * megabyte
-    /// A keyboard limit under this (a 6 GB iPhone's 131 MB) gives the model up while the
-    /// keyboard dictates; above it both stay loaded.
+    /// A keyboard limit under this gives the model up while the keyboard dictates; above it
+    /// both stay loaded.
     static let yieldsBelowLimit = 160 * megabyte
     /// After a memory warning, no new load in this process for this long.
     static let reloadAfterWarning: TimeInterval = 300

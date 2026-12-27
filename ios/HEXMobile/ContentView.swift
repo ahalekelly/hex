@@ -42,7 +42,8 @@ struct ContentView: View {
     @Bindable var dictation: DictationController
     @Binding var openedFromKeyboard: Bool
     @Binding var showSetup: Bool
-    /// A settings page the keyboard asked for (`KeyboardLaunchRequest.translationSettings`).
+    /// A settings page the keyboard asked for (`KeyboardLaunchRequest.translationSettings`);
+    /// Labs opens at Smart context autocorrect (`KeyboardLaunchRequest.smartContextSettings`).
     var openPage: Binding<SettingsPage?> = .constant(nil)
     /// Goes up by one at each Open Hex from the keyboard's Hex key menu
     /// (`KeyboardLaunchRequest.home`): Settings closes back to Home.
@@ -53,6 +54,7 @@ struct ContentView: View {
     @State private var settingsPath = SettingsSnapshotFixture.initialPath
     /// Settings › Dictation opened from the speech model card: it starts at that card's row.
     @State private var dictationOpensAtSpeechModel = false
+    @State private var labsOpensAtSmartContext = false
     @State private var showAcknowledgements = false
     /// What's new, open over Home: once after an update (WhatsNew), or from its row.
     @State private var whatsNew: WhatsNewRelease?
@@ -187,6 +189,7 @@ struct ContentView: View {
         }
         .onChange(of: openPage.wrappedValue, initial: true) { _, page in
             guard let page else { return }
+            labsOpensAtSmartContext = page == .experiments
             settingsPath = [page]
             openPage.wrappedValue = nil
         }
@@ -214,6 +217,11 @@ struct ContentView: View {
             guard scenePhase == .active else { return }
             try? await Task.sleep(for: .milliseconds(1500))
             guard !Task.isCancelled else { return }
+            if setupMonitor.keyboardReady, homeIsIdle {
+                // iOS's alert makes the scene inactive, which ends this task.
+                await KeyboardRemoval.askToNotify()
+                guard !Task.isCancelled else { return }
+            }
             let version = ReviewPrompt.currentAppVersion
             guard ReviewPrompt.shouldPrompt(
                 dictationCount: dictation.keyboardBridge.successfulDictationCount,
@@ -238,7 +246,10 @@ struct ContentView: View {
             }
         }
         .onChange(of: settingsPath) { _, path in
-            if path.isEmpty { dictationOpensAtSpeechModel = false }
+            if path.isEmpty {
+                dictationOpensAtSpeechModel = false
+                labsOpensAtSmartContext = false
+            }
         }
     }
 
@@ -253,6 +264,13 @@ struct ContentView: View {
             dictationBusy: busy.contains(appStageMode),
             active: scenePhase == .active
         )
+    }
+
+    /// A plain open of Home with nothing over it and nothing being dictated.
+    private var homeIsIdle: Bool {
+        let moment = reviewPromptMoment
+        return moment.active && !moment.openedByLink && !moment.setupSheet && !moment.settingsPage
+            && !moment.presenting && !moment.dictationBusy && !moment.isSnapshot
     }
 
     private var reviewPromptMoment: ReviewPromptMoment {
@@ -323,6 +341,11 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 16) {
             headerRow
 
+            if setupMonitor.keyboardRemoved {
+                KeyboardRemovedBanner { showSetup = true }
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            }
+
             stageBar
 
             if hasTranscript {
@@ -370,6 +393,9 @@ struct ContentView: View {
     }
 
     /// A wide window's other column: the four pages and the links below them.
+    private static let appVersion = ReviewPrompt.currentAppVersion
+    private static let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+
     private var homeLinksColumn: some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsCard {
@@ -470,6 +496,12 @@ struct ContentView: View {
                     AcknowledgementsView()
                 }
             }
+
+            Text("Version \(Self.appVersion) (\(Self.appBuild))")
+                .font(.footnote)
+                .foregroundStyle(HexTheme.textMuted)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity)
         }
     }
 
@@ -487,7 +519,7 @@ struct ContentView: View {
         case .privacy:
             PrivacySettingsPage()
         case .experiments:
-            ExperimentsSettingsPage()
+            ExperimentsSettingsPage(opensAtSmartContext: labsOpensAtSmartContext)
         }
     }
 
@@ -576,7 +608,6 @@ struct ContentView: View {
             DotScopeView(
                 phase: stageScopePhase,
                 tuning: .bar(leadingInset: leadInset, trailingInset: trailInset, fade: 28.0, spacing: 3.5),
-                drawPlate: false,
                 loudnessProvider: { [weak dictation] in dictation?.loudnessDB ?? -120.0 }
             )
             .clipShape(Capsule())
@@ -820,7 +851,6 @@ struct ContentView: View {
                                 DotScopeView(
                                     phase: handoffScopePhase,
                                     tuning: .bar(leadingInset: leadInset, trailingInset: trailInset, fade: 30.0, spacing: 3.5),
-                                    drawPlate: false,
                                     loudnessProvider: { [weak dictation] in dictation?.loudnessDB ?? -120.0 }
                                 )
                                 .clipShape(Capsule())

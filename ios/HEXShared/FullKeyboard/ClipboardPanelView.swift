@@ -5,6 +5,7 @@ import UIKit
 /// keyboard never jumps height when opening or closing.
 @MainActor
 final class ClipboardPanelView: UIView, UITableViewDataSource, UITableViewDelegate {
+    private let counted = KeyboardMemoryTally.Alive(.clipboardPanel)
     var palette = FullKeyboardPalette(isDark: false) {
         didSet {
             guard palette != oldValue else { return }
