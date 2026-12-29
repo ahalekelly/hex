@@ -129,10 +129,10 @@ def main():
     app = pathlib.Path(args[0])
     assert app.is_dir() and app.suffix == ".app", "Pass the built public HEX.app"
     info = plistlib.loads((app / "Info.plist").read_bytes())
-    assert info["CFBundleIdentifier"] == "anomaly.hex.mobile", "Not the public app"
+    assert info["CFBundleIdentifier"] == "akelly.hex.mobile", "Not the public app"
     assert plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes()) == plistlib.loads(manifest.read_bytes()), "Bundled manifest differs"
     extensions = list((app / "PlugIns").glob("*.appex"))
-    assert any(plistlib.loads((x / "Info.plist").read_bytes())["CFBundleIdentifier"] == "anomaly.hex.mobile.keyboard" for x in extensions), "Public keyboard missing"
+    assert any(plistlib.loads((x / "Info.plist").read_bytes())["CFBundleIdentifier"] == "akelly.hex.mobile.keyboard" for x in extensions), "Public keyboard missing"
     for bundle in [app] + extensions:
         plist = plistlib.loads((bundle / "Info.plist").read_bytes())
         executable = bundle / plist["CFBundleExecutable"]
@@ -144,7 +144,7 @@ def main():
             assert not re.search(r"Research[A-Za-z0-9_]*|PromptDrill|vocabulary(?:-(?:train|holdout))?\.json", path.name), "Research resource leakage"
             if path.name in ("Info.plist", "PrivacyInfo.xcprivacy") or path.suffix in (".strings", ".loctable"):
                 audit_resource(path)
-        if plist["CFBundleIdentifier"] == "anomaly.hex.mobile.keyboard":
+        if plist["CFBundleIdentifier"] == "akelly.hex.mobile.keyboard":
             expected_keyboard = plistlib.loads((root / "ios/HEXKeyboard/PrivacyInfo.xcprivacy").read_bytes())
             assert plistlib.loads((bundle / "PrivacyInfo.xcprivacy").read_bytes()) == expected_keyboard, "Keyboard manifest differs"
     print("PASS: public app + extensions binary symbols/strings/plists/localizations/resources; target/configuration isolation; pinned privacy manifest")
