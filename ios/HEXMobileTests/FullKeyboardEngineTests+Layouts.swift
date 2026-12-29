@@ -17,7 +17,7 @@ extension FullKeyboardEngineTests {
         let view = FullKeyboardView(model: model, target: target)
         view.frame = CGRect(x: 0, y: 0, width: 393, height: 254)
         view.layoutIfNeeded()
-        XCTAssertFalse(view.hasAllocatedRecordingPanel, "no Metal scope allocated while typing")
+        XCTAssertFalse(view.hasAllocatedRecordingPanel, "no recording panel allocated while typing")
 
         let t: TimeInterval = 1_000
         model.applyBridgeState(
@@ -42,7 +42,7 @@ extension FullKeyboardEngineTests {
             animated: false
         )
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        XCTAssertFalse(view.hasAllocatedRecordingPanel, "Metal scope torn down once recording ends")
+        XCTAssertFalse(view.hasAllocatedRecordingPanel, "recording panel torn down once recording ends")
     }
 
     /// iOS 26 blurs scroll views' edges inside a keyboard; on the emoji panel's 44 pt rows

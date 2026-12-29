@@ -6,6 +6,50 @@ import UIKit
 
 // MARK: - `DotSwipeCueView` (Full-Bottom-Width Home-Indicator Return Cue)
 
+private struct DotSwipeCueMetalUniforms {
+    var metrics: SIMD4<Float>
+    var grid: SIMD4<Float>
+    var base: SIMD4<Float>
+    var core: SIMD4<Float>
+}
+
+@MainActor
+private final class DotSwipeCueMetalPipeline {
+    static let shared: DotSwipeCueMetalPipeline? = DotSwipeCueMetalPipeline()
+
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    let state: MTLRenderPipelineState
+
+    private init?() {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue(),
+              let library = device.makeDefaultLibrary() else {
+            return nil
+        }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.label = "Hex DotSwipeCue"
+        desc.vertexFunction = library.makeFunction(name: "dot_swipe_cue_vertex")
+        desc.fragmentFunction = library.makeFunction(name: "dot_swipe_cue_fragment")
+        desc.colorAttachments[0].pixelFormat = .bgra8Unorm
+        guard let state = try? device.makeRenderPipelineState(descriptor: desc) else { return nil }
+        self.device = device
+        self.queue = queue
+        self.state = state
+    }
+}
+
+private extension CAMetalLayer {
+    /// Keeps the Metal Performance HUD (Settings › Developer › Graphics HUD) off the cue's
+    /// layer. It draws inside a layer, at its top right: on the home well its frame-rate
+    /// readout sat under the Dictate pill, which looked like a second label (TestFlight build
+    /// 56, "UI bug"). A launch with `MTL_HUD_ENABLED=1`, as from Xcode, keeps it.
+    func hidesDeveloperHUD() {
+        guard ProcessInfo.processInfo.environment["MTL_HUD_ENABLED"] != "1" else { return }
+        developerHUDProperties = ["mode": "disabled"]
+    }
+}
+
 @MainActor
 final class DotSwipeCueHostView: UIView {
     override static var layerClass: AnyClass { CAMetalLayer.self }
@@ -68,7 +112,7 @@ final class DotSwipeCueHostView: UIView {
         backgroundColor = .clear
         isUserInteractionEnabled = false
 
-        if let gpu = DotScopeMetalPipeline.shared {
+        if let gpu = DotSwipeCueMetalPipeline.shared {
             metalLayer.device = gpu.device
             metalLayer.pixelFormat = .bgra8Unorm
             metalLayer.isOpaque = false
@@ -191,8 +235,7 @@ final class DotSwipeCueHostView: UIView {
 
     private func renderCurrentFrame() {
         guard bounds.width > 4, bounds.height > 4,
-              let gpu = DotScopeMetalPipeline.shared,
-              let swipePipeline = gpu.swipePipeline,
+              let gpu = DotSwipeCueMetalPipeline.shared,
               let drawable = metalLayer.nextDrawable(),
               let commandBuffer = gpu.queue.makeCommandBuffer() else {
             return
@@ -221,7 +264,7 @@ final class DotSwipeCueHostView: UIView {
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
 
         if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
-            encoder.setRenderPipelineState(swipePipeline)
+            encoder.setRenderPipelineState(gpu.state)
             encoder.setFragmentBytes(
                 &uniforms,
                 length: MemoryLayout<DotSwipeCueMetalUniforms>.stride,
