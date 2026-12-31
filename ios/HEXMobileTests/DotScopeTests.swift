@@ -191,6 +191,43 @@ final class DotScopeTests: XCTestCase {
         XCTAssertEqual(sim.pose.trailingInset, 77.0, accuracy: 0.35)
     }
 
+    func testImagesDrawEachDotInItsGridCellAndFadeOutAtTheEnds() throws {
+        for (look, size) in [(DotScopeLook.strip, (width: 963, height: 84)), (.ios, (width: 1119, height: 132))] {
+            let tuning = DotScopeTuning.bar(fade: 24, spacing: 2.7).fitted(pixelWidth: size.width, pixelHeight: size.height, scale: 3)
+            let sim = DotScopeSimulation(tuning: tuning)
+            sim.restart(reduceMotion: false, shown: true)
+            for _ in 0..<60 {
+                sim.advance(dt: 1.0 / 60.0, stage: .recording, visible: true, loudness: -30.0, reduceMotion: false)
+            }
+            let grid = DotScopeGrid(columns: sim.columns, rows: sim.rows, cell: Int((tuning.spacing * 3).rounded()))
+            let frame = DotScopeRenderer(grid: grid).draw(sim, look: look, isDark: true)
+            func alphas(_ part: (width: Int, height: Int), top: Int) -> [UInt8] {
+                (0..<part.width * part.height).map { pixel in
+                    let (x, y) = (pixel % part.width, top + pixel / part.width)
+                    return frame.baseAddress.load(fromByteOffset: y * frame.bytesPerRow + x * 4 + 3, as: UInt8.self)
+                }
+            }
+            XCTAssertEqual(frame.width, sim.columns * grid.cell)
+            XCTAssertEqual(frame.height, sim.rows * grid.cell + 1 + sim.rows + 2)
+            frame.lock(options: .readOnly, seed: nil)
+            let dotAlphas = alphas(grid.dotsSize, top: 0)
+            let glowAlphas = alphas(grid.glowSize, top: grid.glowTop)
+            frame.unlock(options: .readOnly, seed: nil)
+
+            let middle = (sim.columns / 4..<sim.columns * 3 / 4).flatMap { column in
+                (0..<sim.rows).map { $0 * sim.columns + column }
+            }
+            let brightest = try XCTUnwrap(middle.max { sim.dots[$0].x < sim.dots[$1].x })
+            let x = brightest % sim.columns * grid.cell + grid.cell / 2
+            let y = brightest / sim.columns * grid.cell + grid.cell / 2
+            XCTAssertGreaterThan(dotAlphas[y * grid.dotsSize.width + x], 150)
+            XCTAssertGreaterThan(try XCTUnwrap(glowAlphas.max()), 10)
+            for corner in [dotAlphas.first, dotAlphas.last, glowAlphas.first, glowAlphas.last] {
+                XCTAssertLessThan(try XCTUnwrap(corner), 3)
+            }
+        }
+    }
+
     func testHostViewLoudnessUpdatesNeverResetSimulationClock() {
         var liveDB: Float = -34.0
         let host = DotScopeHostView(tuning: .bar(leadingInset: 45, trailingInset: 77))

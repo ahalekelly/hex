@@ -8,9 +8,9 @@ import UIKit
 @Observable
 final class KeyboardSetupMonitor {
     #if HEX_RESEARCH
-    static let keyboardBundleID = "anomaly.hex.mobile.research.keyboard"
+    static let keyboardBundleID = "akelly.hex.mobile.research.keyboard"
     #else
-    static let keyboardBundleID = "anomaly.hex.mobile.keyboard"
+    static let keyboardBundleID = "akelly.hex.mobile.keyboard"
     #endif
 
     private let bridge: KeyboardBridge
@@ -18,6 +18,7 @@ final class KeyboardSetupMonitor {
 
     /// nil when iOS doesn't say which keyboards are enabled.
     private(set) var keyboardAdded: Bool?
+    private(set) var keyboardRemoved = false
     private(set) var fullAccess = KeyboardFullAccess.unconfirmed
     private(set) var microphone = AVAudioApplication.shared.recordPermission
     /// True once the keyboard has seen iOS ask Allow Paste (or refuse a read), and false
@@ -93,10 +94,13 @@ final class KeyboardSetupMonitor {
         let latest = bridge.fullAccess(activeSince: activeSince)
         if fullAccess != latest { fullAccess = latest }
         if let keyboards = UserDefaults.standard.stringArray(forKey: "AppleKeyboards") {
-            keyboardAdded = keyboards.contains(Self.keyboardBundleID) || fullAccessOn
+            // Not `|| fullAccessOn`: Full Access stays on when iOS drops Hex from the list.
+            keyboardAdded = keyboards.contains(Self.keyboardBundleID)
         } else {
             keyboardAdded = fullAccessOn ? true : nil
         }
+        let removed = KeyboardRemoval.check()
+        if keyboardRemoved != removed { keyboardRemoved = removed }
         microphone = AVAudioApplication.shared.recordPermission
         bridge.appMicrophoneAllowed = microphone == .granted
         let needsPaste = KeyboardClipboardTracker().needsAllowPasteSetting

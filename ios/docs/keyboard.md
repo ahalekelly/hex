@@ -60,7 +60,7 @@ is focused again, which the guess relies on.
 ## Push to talk
 
 Holding still for 0.35 s on the full keyboard's Hex key
-or the dictation bar's **Dictate** starts dictation at once with a light
+or the dictation bar's **Dictate** or Hex mark starts dictation at once with a light
 haptic (Settings › Keyboard › Haptics), and lifting the finger finishes it as
 **Done** does; a quick tap still starts it and **Done** finishes it. On
 the Hex key, sliding more than 10 pt before the hold fires opens the menu
@@ -99,7 +99,7 @@ is typed, read or logged beyond what Hex already skipped. When iOS prompts
 Allow Paste (read ≥ 0.3 s) or refuses a paste read, the strip shows a
 tappable two-line notice (`Paste without asking` / `Paste from Other Apps ›
 Allow` with a **Settings** chip that routes through
-`hex-dictation://keyboard/paste-settings` straight into `Settings › Apps ›
+`akelly-hex://keyboard/paste-settings` straight into `Settings › Apps ›
 Hex`), and Hex records `keyboard.clipboard.allowPastePrompted` in the App
 Group so Home, Settings › Keyboard, and Setup surface the same one-tap Open
 Settings banner once iOS has created that row. A later fast cross-app paste
@@ -515,19 +515,39 @@ their place at once). Once one is in use those offsets stop moving the decoder's
 
 ## Smart context autocorrect (Settings › Labs › Smart context autocorrect)
 
-Off until turned on (`experiments.smartContextAutocorrect`, `--experiment-smart-context`), on
-an iPhone with 6 GB of memory or more (`TypingLMHardwareGate`; below that the switch is
-greyed and its line says why). With it on, a multilingual neural typing model (38 million
+On until turned off (`experiments.smartContextAutocorrect`, `--experiment-smart-context`), on
+an iPhone whose keyboard gets 67 MB of memory or more, as the keyboard measures it when it
+opens with Full Access (`TypingLMHardwareGate`; with less, or before it has measured, the
+switch is greyed and its line says why). With it on, a multilingual neural typing model (38 million
 parameters, a 32-token window) reads the line before the word being typed, where the typing
 models (`.hextm`) read one word back. With it off, nothing downloaded, the model not loaded
 or no answer ready yet, the keyboard types exactly as before: everything below starts from
 `AutocorrectEngine.typingLM` (nil without the switch) and a snapshot or an answer that may
 not be there.
 
-- **The download (the app only, `TypingLMDownload`):** turning the switch on downloads one
-  release asset from Hex's GitHub Releases, pinned by size and SHA-256
-  (`TypingLMModelStore.release`), by itself on Wi-Fi with room on the iPhone, and anywhere
-  else from the row's Download button. `TypingLMInstaller` checks the size and digest before
+- **The download (`TypingLMDownload`, `TypingLMBackgroundDownload`):** while the switch is on,
+  one release asset from Hex's GitHub Releases, pinned by size and SHA-256
+  (`TypingLMModelStore.release`), downloads by itself on Wi-Fi: in Hex with room on the
+  iPhone, and from the keyboard, at most once a day while the model is missing, on a
+  background `URLSession` that iOS carries on after the keyboard closes (or ends after 7
+  days without Wi-Fi), so an iPhone whose owner never opens Hex gets it too.
+  The row's Download button downloads in Hex on any connection. iOS hands a finished
+  background download to the keyboard if it is still running, otherwise it launches Hex in
+  the background (`HexAppDelegate`); either stores the zip, and Hex installs it right away
+  when woken (in about 30 seconds iOS doesn't promise) or when it next opens, on any
+  connection. A zip the keyboard stored waits for Hex, so the keyboard also queues a wake
+  request on the session (a `HEAD` of the release, starting two minutes on, or a quarter
+  of the time the zip has waited if longer): finishing while no keyboard is connected, it
+  makes iOS wake Hex, and a keyboard that sees it finish queues the next. Each appearance
+  while a download is under way or stored connects to the session, so a new keyboard
+  collects one iOS finished meanwhile. A wake request, like the download, waits for Wi-Fi.
+  Apple doesn't promise to wake an app the user swiped away or one with Background App
+  Refresh off, so a day after the keyboard's first try, while the model is still missing and
+  opening Hex would get it (room for it, and a stored zip or Wi-Fi by Hex's rule), the keyboard shows
+  **Finish setting up Smart context** in the notice strip; its Open Hex chip opens
+  Settings › Labs at the switch (`akelly-hex://keyboard/smart-context`). It has no ✕ and goes once
+  the model is installed or the switch is off (typing hides it until the keyboard next
+  appears). `TypingLMInstaller` checks the size and digest before
   it reads the zip (a wrong file is deleted), unpacks only the release's four entries
   (`HexTypingLM.mlpackage`, `tokenizer.json`, `metadata.json`, `LICENSES.md`) with the
   cleanup model's safe unzip, compiles the package in the app, writes the tokenizer as the
@@ -535,25 +555,29 @@ not be there.
   parses the 3.4 MB JSON), deletes the package and the zip, and marks the folder complete
   last (`Application Support/models/typing-lm-v1/.complete` in the App Group, holding the
   release's digest). Turning the switch off stops a download and keeps what is on the
-  iPhone; Remove, under the switch while the model is there, deletes it. Hex Keyboard makes
-  no network request and compiles no package.
+  iPhone; Remove, under the switch while the model is there, deletes it, and neither Hex nor
+  the keyboard downloads it again by itself. Hex Keyboard verifies, unpacks and compiles
+  nothing: that would not fit its memory. Every build logs each step, with the time it took,
+  to the system log (subsystem `akelly.hex.mobile`, category
+  `typing-model`).
 - **In the keyboard (`KeyboardNeuralLM`):** loads only a folder marked complete for this
   build's release, with `.cpuAndNeuralEngine` (never the GPU, whose copy would count against
   the keyboard), on its own serial queue (`anomaly.hex.keyboard-neural-lm`), after the keys
   are up, with Full Access, and never while the speech model loads
   (`KeyboardViewController.syncTypingLM`). Memory decides the rest (`TypingLMBudget`): a
-  load needs 48 MB of room. That covers the first load in a process too, when Core ML
-  compiles the model again whatever the app did: with the 16-bit weights Hex ships it
-  rises 21 MB, which any iPhone that runs it has. The same weights packed in 8 bits are
+  load needs 43 MB of room, 27 MB for the loaded model and 16 MB that must stay. That covers
+  the first load in a process too, when Core ML compiles the model again whatever the app
+  did: with the 16-bit weights Hex ships it rises 21 MB. The same weights packed in 8 bits are
   half the download but rise 129 MB that first time, 140 MB of room with the margin, which
   only a keyboard with a 177 MB limit has before it has dictated; that is why the release
   isn't packed that way, and the budget still reads the packing from `metadata.json`
-  rather than assume it. Once loaded 24 MB must stay. A memory warning lets the
+  rather than assume it. The 67 MB limit is those 43 MB and the 24 MB the keyboard holds
+  without the model. A memory warning lets the
   model go at once and nothing loads for 300 s; where the keyboard's limit is under 160 MB
   it steps aside while the keyboard dictates and loads again after. A load that failed or
   wasn't planned for the Neural Engine is not tried again in that keyboard, and one the
-  keyboard did not live through (a note in the App Group) not for a week, or until the
-  switch is turned off and on.
+  keyboard did not live through (a note in the App Group) not for a week, or until the app
+  updates or the switch is turned off and on.
 - **Going forward (`FullKeyboardEngine.syncTypingLM`, `TypingDecoder+NeuralLM`):** at each
   word boundary the keys hand the model the current line before the cursor (at most 160
   characters, `TypingLMContext.key`), and it works out the next word's odds off the main
@@ -1839,22 +1863,25 @@ binary-searches it in place (about 0.7 MB on the heap), loading it on the first
 emoji key press or word typed in a field that takes emoji. Emoji newer than 15.1 are listed only where the
 emoji font draws them. Nothing leaves the iPhone.
 
-## GPU Dot Scope (`HEXShared/DotScope.swift`, `DotScopeShader.metal`)
+## Dot Scope (`HEXShared/DotScope.swift`, `DotScopeBitmap.swift`)
 
 Both `HEXMobile` and `HEXKeyboard` render Hex's desktop menu-bar braided
-oscilloscope (`src/rune_hud/dot_scope.rs`, `src/rune_hud.wgsl`) at native display
-refresh via `CAMetalLayer` + `CADisplayLink`, pausing at 0% CPU/GPU once
-settled in idle. The keyboard extension mounts it only while a capture or
+oscilloscope (`src/rune_hud/dot_scope.rs`, `src/rune_hud.wgsl`) on a
+`CADisplayLink`, pausing at 0% CPU once settled in idle. Each frame is
+drawn on the CPU into an IOSurface shared with the render server, one of three used in
+turn: the dots, each stamped in its own cell of whole pixels, and a glow of one pixel
+per dot that Core Animation scales up behind them. `HEXKeyboard` must not render
+with Metal: doing so at all costs about 30 MB of GPU driver memory, and some
+iPhones allow a keyboard 77 MB. Code that uses Metal, such as the app's
+home-indicator swipe cue (`HomeSwipeCue.swift`), therefore lives in `HEXMobile`,
+not `HEXShared`. The keyboard extension mounts the scope only while a capture or
 transcription is active and shows a static `Canvas` dot row at rest, so a
-fresh keyboard process builds no Metal device, pipeline, layer, display
-link, or idle pre-roll before its first frame; the app's docked keyboard
-preview keeps the live scope. The home-indicator swipe cue's pipeline is
-compiled on first use, which only the app shows. Both layers turn off the Metal
-Performance HUD (Settings › Developer › Graphics HUD), which would draw its frame
-rate under the home well's Dictate pill, unless launched with `MTL_HUD_ENABLED=1`. Lock Screen / Dynamic
-Island Live Activities render a
-matching `Canvas` dot-matrix badge (`HexDotMatrixBadge`) because WidgetKit
-archives static view snapshots rather than hosting live `CAMetalLayer`s.
+fresh keyboard process starts no display link or idle pre-roll before its first
+frame; the app's docked keyboard preview keeps the live scope. The swipe cue
+turns off the Metal Performance HUD (Settings › Developer › Graphics HUD),
+which would cover it, unless launched with `MTL_HUD_ENABLED=1`. Lock Screen /
+Dynamic Island Live Activities render a matching `Canvas` dot-matrix badge
+(`HexDotMatrixBadge`) because WidgetKit archives static view snapshots.
 Meter polling stays alive through a temporary non-recording state of the
 same capture; it resumes app levels and keyboard snapshots when the recorder
 is ready again. Capture completion, interruption, and Stop end polling.
