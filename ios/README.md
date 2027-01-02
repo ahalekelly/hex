@@ -26,7 +26,7 @@ First-run setup opens on the provider and key, and Continue waits for a key. Wit
 
 Settings › Privacy › Share diagnostics controls keyboard memory reports and, on iOS 27 and later, crash and resource-limit reports. See the [privacy policy](PRIVACY.md).
 
-Upstream's on-device engines stay in the source but are never used: `CloudDictation` turns off their settings at launch and hides them, including Live words and two-language dictation. The upstream docs below still describe those engines.
+Upstream's on-device engines stay in the source but are never used: `CloudDictation` turns off their settings at launch and hides them, including Live words and two-language dictation. Labs › Meetings is hidden too: it transcribes with dictation's engine, so its audio would leave the iPhone. The upstream docs below still describe those engines.
 
 ## Area docs
 

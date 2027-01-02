@@ -4,7 +4,8 @@ import Foundation
 /// stay in the source but are never picked, and their settings are hidden.
 nonisolated enum CloudDictation {
     /// Upstream's on-device speech settings (speech models, Live words, two-language
-    /// dictation, the 14-language model) show only where this is true.
+    /// dictation, the 14-language model) show only where this is true, and so does Labs › Meetings:
+    /// it promises transcripts made on this iPhone, but would use dictation's cloud engine.
     static let showsOnDeviceSpeech = false
 
     /// Turns off every on-device speech feature that downloads or loads a model, or runs Live

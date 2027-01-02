@@ -76,7 +76,9 @@ struct ExperimentsSettingsPage: View {
 
     var body: some View {
         SettingsPageScaffold(title: "Labs", startsAt: opensAtSmartContext ? Self.smartContextRow : nil) {
-            meetingsSection
+            if CloudDictation.showsOnDeviceSpeech {
+                meetingsSection
+            }
             dictationSection
             outputSection
             languagesSection

@@ -9,7 +9,7 @@ struct HEXMobileApp: App {
     @State private var openedFromKeyboard = Self.initialOpenedFromKeyboard
     @State private var showSetup = SettingsSnapshotFixture.showsSetupSheet
     @State private var openPage: SettingsPage?
-    @State private var meetings = Self.meetingsController
+    @State private var meetings: MeetingsController
     /// Counts the keyboard's Open Hex taps from the Hex key menu: each one shows Home.
     @State private var homeRequests = 0
 
@@ -42,6 +42,7 @@ struct HEXMobileApp: App {
         // Before the controller's launch reads them: it would start an on-device model's download.
         CloudDictation.turnOffOnDeviceSpeech()
         _dictation = State(initialValue: DictationController.shared)
+        _meetings = State(initialValue: Self.meetingsController)
         KeyboardParakeetSettings().forgetUnavailableWithoutReason()
         HexInbox.sweep()
     }
