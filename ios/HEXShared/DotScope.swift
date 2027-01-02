@@ -1,5 +1,5 @@
-import Metal
 import QuartzCore
+import simd
 import SwiftUI
 import UIKit
 
@@ -217,7 +217,7 @@ nonisolated struct DotScopeTuning: Equatable, Sendable {
         return t
     }
 
-    /// Returns a copy whose grid is pixel-snapped to a real Metal drawable (`DotScopeGrid`).
+    /// Returns a copy whose grid is pixel-snapped to the view's bitmap (`DotScopeGrid`).
     func fitted(pixelWidth: Int, pixelHeight: Int, scale rawScale: Float) -> DotScopeTuning {
         guard fitsBounds, pixelWidth > 8, pixelHeight > 8 else { return self }
         let scale = max(1.0, rawScale)
@@ -463,14 +463,18 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
             head = (head + 1) % DotScopeSimulation.historyCount
         }
 
-        func past(delay: Float, channel: Int) -> Float {
+        /// The amplitude and its four bands `delay` seconds ago.
+        func past(delay: Float) -> (amplitude: Float, bands: SIMD4<Float>) {
             let count = DotScopeSimulation.historyCount
             let d = min(delay / DotScopeSimulation.stepDt, Float(count - 2))
             let i = Int(floor(d))
             let k = d - Float(i)
             let a = (head + 2 * count - 1 - i) % count
             let b = (a + count - 1) % count
-            return history[a * 5 + channel] * (1.0 - k) + history[b * 5 + channel] * k
+            func at(_ channel: Int) -> Float {
+                history[a * 5 + channel] * (1.0 - k) + history[b * 5 + channel] * k
+            }
+            return (at(0), SIMD4(at(1), at(2), at(3), at(4)))
         }
     }
 
@@ -497,16 +501,12 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
 
     private(set) var columns: Int = 0
     private(set) var rows: Int = 0
-    private var head0: [Float] = []
-    private var head1: [Float] = []
-    private var tail0: [Float] = []
-    private var tail1: [Float] = []
     private var ys0: [Float] = []
     private var ys1: [Float] = []
     private var bright0: [Float] = []
     private var bright1: [Float] = []
-    private(set) var dots: [SIMD2<Float>] = []
-    private(set) var packedDots: [SIMD2<UInt16>] = []
+    private var field = Field()
+    var dots: [SIMD2<Float>] { field.dots }
 
     private var grid: Float = 0
     private var widthSpring = DotSpring(at: startWidth)
@@ -732,18 +732,12 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
         guard cols != columns || rws != rows else { return }
         columns = cols
         rows = rws
-        let dotCount = cols * rws
         let sampleCount = (cols - 1) * Self.samplesPerColumn + 1
-        head0 = Array(repeating: 0, count: dotCount)
-        head1 = Array(repeating: 0, count: dotCount)
-        tail0 = Array(repeating: 0, count: dotCount)
-        tail1 = Array(repeating: 0, count: dotCount)
         ys0 = Array(repeating: 0, count: sampleCount)
-        ys1 = Array(repeating: 0, count: sampleCount)
-        bright0 = Array(repeating: 0, count: sampleCount)
-        bright1 = Array(repeating: 0, count: sampleCount)
-        dots = Array(repeating: .zero, count: dotCount)
-        packedDots = Array(repeating: .zero, count: dotCount)
+        ys1 = ys0
+        bright0 = ys0
+        bright1 = ys0
+        field = Field(dotCount: cols * rws)
     }
 
     private var workPeriod: Float {
@@ -1031,12 +1025,12 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
                 )
                 let reach = 1.0 - reachAttenuation * Self.smoothstep(reachInner, max(reachInner + 1.0, halfWidth), own)
                 let delay = own / tuning.historySpeed
-                let a = trace.past(delay: delay, channel: 0)
+                let (a, bands) = trace.past(delay: delay)
                 var spread: Float = 0
-                spread += trace.past(delay: delay, channel: 1) * sin(Self.tau * sf.0 * xn - p[0])
-                spread += trace.past(delay: delay, channel: 2) * sin(Self.tau * sf.1 * xn - p[1])
-                spread += trace.past(delay: delay, channel: 3) * sin(Self.tau * sf.2 * xn - p[2])
-                spread += trace.past(delay: delay, channel: 4) * sin(Self.tau * sf.3 * xn - p[3])
+                spread += bands[0] * sin(Self.tau * sf.0 * xn - p[0])
+                spread += bands[1] * sin(Self.tau * sf.1 * xn - p[1])
+                spread += bands[2] * sin(Self.tau * sf.2 * xn - p[2])
+                spread += bands[3] * sin(Self.tau * sf.3 * xn - p[3])
 
                 let helix = (rest + swell + half * 0.55 * a * reach)
                     * sin(Self.tau * tuning.helixCycles * xn - carrier)
@@ -1057,71 +1051,117 @@ nonisolated final class DotScopeSimulation: @unchecked Sendable {
         fillSamples(trace: traces.0, sign: 1.0, ys: &ys0, brightness: &bright0)
         fillSamples(trace: traces.1, sign: -1.0, ys: &ys1, brightness: &bright1)
 
-        let headKeep = exp(-hb / max(1e-4, Self.phosphorHead * scanDecay))
-        let tailKeep = exp(-hb / max(1e-4, tuning.phosphor * scanDecay))
-        let dx = 1.0 / Float(sub)
-        let dx2 = dx * dx
+        field.light(
+            traces: ((ys0, bright0), (ys1, bright1)),
+            columns: cols,
+            rows: rws,
+            samplesPerColumn: sub,
+            headKeep: exp(-hb / max(1e-4, Self.phosphorHead * scanDecay)),
+            tailKeep: exp(-hb / max(1e-4, tuning.phosphor * scanDecay)),
+            scanTail: scanTail
+        )
+    }
 
-        for i in 0..<cols {
-            let s0 = max(0, i - 3) * sub
-            let s1 = min(sampleCount - 1, (i + 3) * sub)
-            let fi = Float(i)
-            for j in 0..<rws {
-                let fj = Float(j)
-                let n = j * cols + i
+    /// Each dot's phosphor and the lit grid. One struct so `light` reaches them through
+    /// `inout self`: a class property touched per dot pays a dynamic exclusivity check, which
+    /// cost more than the lighting itself.
+    private struct Field {
+        var head0: [Float] = []
+        var head1: [Float] = []
+        var tail0: [Float] = []
+        var tail1: [Float] = []
+        var dots: [SIMD2<Float>] = []
 
-                func traceLight(
-                    ys: [Float],
-                    bright: [Float],
-                    headArr: inout [Float],
-                    tailArr: inout [Float]
-                ) -> (instant: Float, light: Float) {
-                    var best = Float.greatestFiniteMagnitude
-                    var nearest = i * sub
-                    for s in s0..<s1 {
-                        let ay = ys[s]
-                        let dy = ys[s + 1] - ay
-                        let px = fi - Float(s) * dx
-                        let py = fj - ay
-                        let t = min(1.0, max(0.0, (px * dx + py * dy) / (dx2 + dy * dy)))
-                        let ex = px - t * dx
-                        let ey = py - t * dy
-                        let d2 = ex * ex + ey * ey
-                        if d2 < best {
-                            best = d2
-                            nearest = s
+        init() {}
+
+        init(dotCount: Int) {
+            head0 = Array(repeating: 0, count: dotCount)
+            head1 = head0
+            tail0 = head0
+            tail1 = head0
+            dots = Array(repeating: .zero, count: dotCount)
+        }
+
+        private static let lanes = SIMD8<Float>(0, 1, 2, 3, 4, 5, 6, 7)
+
+        /// Lights each dot by its distance to the nearest segment of each trace within three
+        /// columns, eight rows at a time. Each lane does the scalar arithmetic in the same order,
+        /// so for finite samples the frame is bit-for-bit what one dot at a time computes.
+        /// `traces` holds each trace's sample heights and brightness.
+        mutating func light(
+            traces: (([Float], [Float]), ([Float], [Float])),
+            columns cols: Int,
+            rows rws: Int,
+            samplesPerColumn sub: Int,
+            headKeep: Float,
+            tailKeep: Float,
+            scanTail: Float
+        ) {
+            let ((ys0, bright0), (ys1, bright1)) = traces
+            let sampleCount = ys0.count
+            let dx = 1.0 / Float(sub)
+            let dx2 = dx * dx
+            for i in 0..<cols {
+                let s0 = max(0, i - 3) * sub
+                let s1 = min(sampleCount - 1, (i + 3) * sub)
+                let fi = Float(i)
+                for j0 in stride(from: 0, to: rws, by: 8) {
+                    let fj = SIMD8<Float>(repeating: Float(j0)) + Self.lanes
+                    let near0 = Self.nearest(ys0, from: s0, to: s1, start: i * sub, x: fi, rows: fj, dx: dx, dx2: dx2)
+                    let near1 = Self.nearest(ys1, from: s0, to: s1, start: i * sub, x: fi, rows: fj, dx: dx, dx2: dx2)
+                    for lane in 0..<min(8, rws - j0) {
+                        let n = (j0 + lane) * cols + i
+
+                        func trace(_ near: (best: SIMD8<Float>, index: SIMD8<Int32>), _ bright: [Float], _ head: inout Float, _ tail: inout Float) -> (instant: Float, light: Float) {
+                            let best = near.best[lane]
+                            let b = bright[Int(near.index[lane])]
+                            let onBeam = exp(-best / 0.25)
+                            let instant = min(1.2, onBeam + 0.5 * exp(-sqrt(best) / 0.8)) * b
+                            let core = onBeam * b
+                            head = max(head * headKeep, core)
+                            tail = max(tail * tailKeep, core)
+                            return (instant, max(instant, max(head, 0.55 * scanTail * tail)))
                         }
+
+                        let t0 = trace(near0, bright0, &head0[n], &tail0[n])
+                        let t1 = trace(near1, bright1, &head1[n], &tail1[n])
+                        let nowSum = t0.instant + t1.instant
+                        let totalSum = t0.light + t1.light
+                        let power = min(1.0, max(0.0, 1.0 - (1.0 - min(1.0, t0.light)) * (1.0 - min(1.0, t1.light))))
+                        let fresh = min(1.0, max(0.0, nowSum / max(totalSum, 1e-4)))
+
+                        dots[n] = SIMD2<Float>(power, fresh)
                     }
-                    let b = bright[nearest]
-                    let onBeam = exp(-best / 0.25)
-                    let instant = min(1.2, onBeam + 0.5 * exp(-sqrt(best) / 0.8)) * b
-                    let core = onBeam * b
-                    let nextHead = max(headArr[n] * headKeep, core)
-                    let nextTail = max(tailArr[n] * tailKeep, core)
-                    headArr[n] = nextHead
-                    tailArr[n] = nextTail
-                    let light = max(instant, max(nextHead, 0.55 * scanTail * nextTail))
-                    return (instant, light)
                 }
-
-                let t0 = traceLight(ys: ys0, bright: bright0, headArr: &head0, tailArr: &tail0)
-                let t1 = traceLight(ys: ys1, bright: bright1, headArr: &head1, tailArr: &tail1)
-                let nowSum = t0.instant + t1.instant
-                let totalSum = t0.light + t1.light
-                let power = min(1.0, max(0.0, 1.0 - (1.0 - min(1.0, t0.light)) * (1.0 - min(1.0, t1.light))))
-                let fresh = min(1.0, max(0.0, nowSum / max(totalSum, 1e-4)))
-
-                dots[n] = SIMD2<Float>(power, fresh)
-                packedDots[n] = SIMD2<UInt16>(
-                    UInt16((power * 65535.0).rounded()),
-                    UInt16((fresh * 65535.0).rounded())
-                )
             }
+        }
+
+        /// The squared distance from each of eight rows in column `x` to the nearest segment of
+        /// `ys` in `s0..<s1`, and that segment's first sample (`start` when the range is empty).
+        private static func nearest(
+            _ ys: [Float], from s0: Int, to s1: Int, start: Int, x fi: Float, rows fj: SIMD8<Float>, dx: Float, dx2: Float
+        ) -> (best: SIMD8<Float>, index: SIMD8<Int32>) {
+            var best = SIMD8<Float>(repeating: .greatestFiniteMagnitude)
+            var index = SIMD8<Int32>(repeating: Int32(start))
+            for s in s0..<s1 {
+                let ay = ys[s]
+                let dy = ys[s + 1] - ay
+                let px = fi - Float(s) * dx
+                let py = fj - ay
+                let t = simd_clamp((px * dx + py * dy) / (dx2 + dy * dy), SIMD8(repeating: 0), SIMD8(repeating: 1))
+                let ex = px - t * dx
+                let ey = py - t * dy
+                let d2 = ex * ex + ey * ey
+                let closer = d2 .< best
+                best.replace(with: d2, where: closer)
+                index.replace(with: Int32(s), where: closer)
+            }
+            return (best, index)
         }
     }
 }
 
-// MARK: - Metal GPU Pipeline (`DotScopeView` & `DotSwipeCueView`)
+// MARK: - `DotScopeView`
 
 enum DotScopePhase: Equatable, Sendable {
     case hidden
@@ -1132,20 +1172,6 @@ enum DotScopePhase: Equatable, Sendable {
     case failed
 }
 
-private struct DotScopeMetalUniforms {
-    var metrics0: SIMD4<Float>
-    var metrics1: SIMD4<Float>
-    var metrics2: SIMD4<Float>
-    var state: SIMD4<Float>
-    var window: SIMD4<Float>
-    var base: SIMD4<Float>
-    var core: SIMD4<Float>
-    var plate: SIMD4<Float>
-    var rim: SIMD4<Float>
-    var shadow: SIMD4<Float>
-    var look: SIMD4<Float>
-}
-
 /// How the dots are drawn: OpenCode iOS's bar look, or the keyboard strip's: the desktop HUD's
 /// dots (`src/rune_hud.wgsl`) without their bloom, with a soft glow under the lit trace.
 enum DotScopeLook: Equatable {
@@ -1154,94 +1180,6 @@ enum DotScopeLook: Equatable {
 
     /// The glow under the strip's trace, half as strong as it was first drawn.
     static let stripGlow: Float = 0.5
-
-    var uniform: SIMD4<Float> {
-        switch self {
-        case .ios: SIMD4<Float>(0, 0, 0, 0)
-        case .strip: SIMD4<Float>(1, Self.stripGlow, 0, 0)
-        }
-    }
-}
-
-struct DotSwipeCueMetalUniforms {
-    var metrics: SIMD4<Float>
-    var grid: SIMD4<Float>
-    var base: SIMD4<Float>
-    var core: SIMD4<Float>
-}
-
-@MainActor
-final class DotScopeMetalPipeline {
-    static let shared: DotScopeMetalPipeline? = DotScopeMetalPipeline()
-
-    let device: MTLDevice
-    let queue: MTLCommandQueue
-    let scopePipeline: MTLRenderPipelineState
-
-    private let vertexFunction: MTLFunction
-    private let swipeFragmentFunction: MTLFunction?
-    private var cachedSwipePipeline: MTLRenderPipelineState?
-    private var didAttemptSwipePipeline = false
-
-    /// Built on first use. Only the main app's home-indicator cue draws it, so
-    /// the keyboard extension never compiles a second render pipeline.
-    var swipePipeline: MTLRenderPipelineState? {
-        if !didAttemptSwipePipeline {
-            didAttemptSwipePipeline = true
-            cachedSwipePipeline = makeSwipePipeline()
-        }
-        return cachedSwipePipeline
-    }
-
-    private init?() {
-        guard let device = MTLCreateSystemDefaultDevice(),
-              let queue = device.makeCommandQueue() else {
-            return nil
-        }
-        let bundle = Bundle(for: DotScopeHostView.self)
-        guard let library = (try? device.makeDefaultLibrary(bundle: bundle)) ?? device.makeDefaultLibrary(),
-              let vertex = library.makeFunction(name: "dot_scope_vertex"),
-              let scopeFragment = library.makeFunction(name: "dot_scope_fragment") else {
-            return nil
-        }
-
-        let scopeDesc = MTLRenderPipelineDescriptor()
-        scopeDesc.label = "Hex DotScope"
-        scopeDesc.vertexFunction = vertex
-        scopeDesc.fragmentFunction = scopeFragment
-        scopeDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
-
-        guard let scopePipeline = try? device.makeRenderPipelineState(descriptor: scopeDesc) else {
-            return nil
-        }
-
-        self.device = device
-        self.queue = queue
-        self.scopePipeline = scopePipeline
-        self.vertexFunction = vertex
-        self.swipeFragmentFunction = library.makeFunction(name: "dot_swipe_cue_fragment")
-    }
-
-    private func makeSwipePipeline() -> MTLRenderPipelineState? {
-        guard let swipeFragmentFunction = self.swipeFragmentFunction else { return nil }
-        let desc = MTLRenderPipelineDescriptor()
-        desc.label = "Hex DotSwipeCue"
-        desc.vertexFunction = vertexFunction
-        desc.fragmentFunction = swipeFragmentFunction
-        desc.colorAttachments[0].pixelFormat = .bgra8Unorm
-        return try? device.makeRenderPipelineState(descriptor: desc)
-    }
-}
-
-extension CAMetalLayer {
-    /// Keeps the Metal Performance HUD (Settings › Developer › Graphics HUD) off Hex's dot
-    /// layers. It draws inside a layer, at its top right: on the home well its frame-rate
-    /// readout sat under the Dictate pill, which looked like a second label (TestFlight build
-    /// 56, "UI bug"). A launch with `MTL_HUD_ENABLED=1`, as from Xcode, keeps it.
-    func hidesDeveloperHUD() {
-        guard ProcessInfo.processInfo.environment["MTL_HUD_ENABLED"] != "1" else { return }
-        developerHUDProperties = ["mode": "disabled"]
-    }
 }
 
 final class DisplayLinkProxy: NSObject {
@@ -1253,20 +1191,17 @@ final class DisplayLinkProxy: NSObject {
     }
 }
 
-// MARK: - `DotScopeView`
-
 @MainActor
 final class DotScopeHostView: UIView {
-    override static var layerClass: AnyClass { CAMetalLayer.self }
-
     private let simulation: DotScopeSimulation
     private var requestedTuning: DotScopeTuning
     private var hasFittedInitialLayout = false
-    private let dotBuffer: MTLBuffer?
+    private let glowLayer = CALayer()
+    private let dotsLayer = CALayer()
+    private var renderer: DotScopeRenderer?
     private let proxy = DisplayLinkProxy()
     private var displayLink: CADisplayLink?
     private var lastTargetTimestamp: CFTimeInterval?
-    private var ringIndex = 0
     private var hasSeededSnapshot = false
     private var visibilityObservations: [NSKeyValueObservation] = []
     private var visibilityRefreshScheduled = false
@@ -1281,15 +1216,7 @@ final class DotScopeHostView: UIView {
     var isDark = true {
         didSet {
             if isDark != oldValue {
-                renderCurrentFrame()
-            }
-        }
-    }
-
-    var drawPlate = true {
-        didSet {
-            if drawPlate != oldValue {
-                renderCurrentFrame()
+                setNeedsLayout()
             }
         }
     }
@@ -1297,7 +1224,7 @@ final class DotScopeHostView: UIView {
     var look: DotScopeLook = .ios {
         didSet {
             if look != oldValue {
-                renderCurrentFrame()
+                setNeedsLayout()
             }
         }
     }
@@ -1314,50 +1241,31 @@ final class DotScopeHostView: UIView {
     var debugIsPaused: Bool { displayLink?.isPaused ?? true }
     var debugPose: DotScopePose { simulation.pose }
 
-    private var metalLayer: CAMetalLayer {
-        // swiftlint:disable:next force_cast
-        layer as! CAMetalLayer
-    }
-
-    init(tuning: DotScopeTuning, maximumDrawableCount: Int = 3) {
+    init(tuning: DotScopeTuning) {
         self.requestedTuning = tuning
         self.simulation = DotScopeSimulation(tuning: tuning)
-        if let gpu = DotScopeMetalPipeline.shared {
-            self.dotBuffer = gpu.device.makeBuffer(
-                length: DotScopeTuning.maxDots * MemoryLayout<SIMD2<UInt16>>.stride * 3,
-                options: .storageModeShared
-            )
-        } else {
-            self.dotBuffer = nil
-        }
         super.init(frame: .zero)
 
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false
-
-        if let gpu = DotScopeMetalPipeline.shared {
-            metalLayer.device = gpu.device
-            metalLayer.pixelFormat = .bgra8Unorm
-            metalLayer.isOpaque = false
-            metalLayer.framebufferOnly = true
-            metalLayer.allowsNextDrawableTimeout = false
-            metalLayer.hidesDeveloperHUD()
-            metalLayer.maximumDrawableCount = max(2, min(3, maximumDrawableCount))
-            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        }
+        layer.masksToBounds = true
+        layer.addSublayer(glowLayer)
+        layer.addSublayer(dotsLayer)
 
         proxy.tickHandler = { [weak self] link in
             self?.stepAndRender(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp)
         }
     }
 
-    /// Releases the display link and shrinks Metal drawables so keyboard extensions reclaim IOSurfaces.
+    /// Releases the display link and the surfaces.
     func tearDown() {
         displayLink?.invalidate()
         displayLink = nil
         visibilityObservations.removeAll()
-        metalLayer.drawableSize = CGSize(width: 1, height: 1)
+        glowLayer.contents = nil
+        dotsLayer.contents = nil
+        renderer = nil
     }
 
     @available(*, unavailable)
@@ -1418,7 +1326,7 @@ final class DotScopeHostView: UIView {
         applyEffectiveTuning(jumpLayout: !hasFittedInitialLayout)
         updateAnimatingState()
         if displayLink?.isPaused != false {
-            renderCurrentFrame()
+            setNeedsLayout()
         }
     }
 
@@ -1441,7 +1349,7 @@ final class DotScopeHostView: UIView {
             observeVisibility()
             ensureDisplayLink()
             updateAnimatingState()
-            renderCurrentFrame()
+            setNeedsLayout()
         } else {
             visibilityObservations.removeAll()
             displayLink?.invalidate()
@@ -1452,14 +1360,7 @@ final class DotScopeHostView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let scale = max(1.0, traitCollection.displayScale)
-        metalLayer.contentsScale = scale
-        let pixelSize = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
-        let sizeChanged = metalLayer.drawableSize != pixelSize
-        if sizeChanged {
-            metalLayer.drawableSize = pixelSize
-        }
-        if pixelSize.width > 8 && pixelSize.height > 8 {
+        if bounds.width > 8 && bounds.height > 8 {
             let isFirstFit = !hasFittedInitialLayout
             hasFittedInitialLayout = true
             // Jump inset springs ONLY on the very first fit from zero; subsequent layout passes glide smoothly.
@@ -1470,9 +1371,7 @@ final class DotScopeHostView: UIView {
         }
         seedForSnapshotIfNeeded()
         updateAnimatingState()
-        if sizeChanged || displayLink?.isPaused != false {
-            renderCurrentFrame(withTransaction: sizeChanged && UIView.inheritedAnimationDuration > 0)
-        }
+        renderCurrentFrame()
     }
 
     private func ensureDisplayLink() {
@@ -1518,7 +1417,7 @@ final class DotScopeHostView: UIView {
         seedForSnapshotIfNeeded()
         updateAnimatingState()
         if displayLink?.isPaused != false {
-            renderCurrentFrame()
+            setNeedsLayout()
         }
     }
 
@@ -1625,101 +1524,40 @@ final class DotScopeHostView: UIView {
         }
     }
 
-    private func renderCurrentFrame(withTransaction: Bool = false) {
-        guard bounds.width > 1, bounds.height > 1,
-              let gpu = DotScopeMetalPipeline.shared,
-              let dotBuffer else {
-            return
-        }
-        if metalLayer.presentsWithTransaction != withTransaction {
-            metalLayer.presentsWithTransaction = withTransaction
-        }
-        guard let drawable = metalLayer.nextDrawable(),
-              let commandBuffer = gpu.queue.makeCommandBuffer() else {
-            return
-        }
-
-        let pose = simulation.pose
-        let palette = switch look {
-        case .ios: DotScopePalette.palette(isDark: isDark, pose: pose, saturation: simulation.tuning.saturation)
-        case .strip: DotScopePalette.strip(isDark: isDark, pose: pose, saturation: simulation.tuning.saturation)
-        }
-        let scale = Float(max(1.0, metalLayer.contentsScale))
-        let resX = Float(metalLayer.drawableSize.width)
-        let resY = Float(metalLayer.drawableSize.height)
-        let curveFlag: Float = simulation.tuning.fitsBounds ? 1.0 : 0.0
-
-        var uniforms = DotScopeMetalUniforms(
-            metrics0: SIMD4<Float>(resX, resY, scale, simulation.tuning.spacing),
-            metrics1: SIMD4<Float>(pose.width, pose.height, pose.opacity, pose.scale),
-            metrics2: SIMD4<Float>(
-                pose.softness,
-                Float(simulation.columns),
-                Float(simulation.rows),
-                pose.height * 0.5
-            ),
-            state: SIMD4<Float>(pose.glow, pose.grid, pose.live, isDark ? 1.0 : 0.0),
-            window: SIMD4<Float>(
-                pose.leadingInset,
-                pose.trailingInset,
-                simulation.tuning.windowFade,
-                curveFlag
-            ),
-            base: SIMD4<Float>(palette.base.x, palette.base.y, palette.base.z, drawPlate ? 1.0 : 0.0),
-            core: SIMD4<Float>(palette.core.x, palette.core.y, palette.core.z, pose.cool),
-            plate: palette.plate,
-            rim: palette.rim,
-            shadow: palette.shadow,
-            look: look.uniform
+    /// Runs once a layout pass and once a display-link tick: the renderer's three surfaces leave
+    /// room for two frames before Core Animation commits.
+    private func renderCurrentFrame() {
+        guard bounds.width > 8, bounds.height > 8 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let scale = max(1.0, traitCollection.displayScale)
+        let cell = (CGFloat(simulation.tuning.spacing) * scale).rounded()
+        let grid = DotScopeGrid(columns: simulation.columns, rows: simulation.rows, cell: Int(cell))
+        let renderer = renderer.flatMap { $0.grid == grid ? $0 : nil } ?? DotScopeRenderer(grid: grid)
+        self.renderer = renderer
+        let frame = renderer.draw(simulation, look: look, isDark: isDark)
+        let size = CGSize(width: CGFloat(grid.columns) * cell / scale, height: CGFloat(grid.rows) * cell / scale)
+        // On whole pixels, so each dot's pixels land on the screen's.
+        let origin = CGPoint(
+            x: ((bounds.width - size.width) / 2 * scale).rounded() / scale,
+            y: ((bounds.height - size.height) / 2 * scale).rounded() / scale
         )
-
-        let slotStride = DotScopeTuning.maxDots * MemoryLayout<SIMD2<UInt16>>.stride
-        let slotOffset = ringIndex * slotStride
-        ringIndex = (ringIndex + 1) % 3
-
-        let packed = simulation.packedDots
-        if !packed.isEmpty {
-            let dst = dotBuffer.contents().advanced(by: slotOffset)
-            packed.withUnsafeBytes { raw in
-                if let baseAddr = raw.baseAddress {
-                    memcpy(dst, baseAddr, min(slotStride, raw.count))
-                }
-            }
-        }
-
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = drawable.texture
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-
-        if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
-            encoder.setRenderPipelineState(gpu.scopePipeline)
-            encoder.setFragmentBytes(
-                &uniforms,
-                length: MemoryLayout<DotScopeMetalUniforms>.stride,
-                index: 0
+        dotsLayer.frame = CGRect(origin: origin, size: size)
+        glowLayer.frame = dotsLayer.frame.insetBy(dx: -cell / scale, dy: -cell / scale)
+        for (sublayer, top, part) in [(dotsLayer, 0, grid.dotsSize), (glowLayer, grid.glowTop, grid.glowSize)] {
+            sublayer.contentsRect = CGRect(
+                x: 0, y: CGFloat(top) / CGFloat(frame.height),
+                width: CGFloat(part.width) / CGFloat(frame.width), height: CGFloat(part.height) / CGFloat(frame.height)
             )
-            encoder.setFragmentBuffer(dotBuffer, offset: slotOffset, index: 1)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            encoder.endEncoding()
+            sublayer.contents = frame
         }
-
-        if withTransaction {
-            commandBuffer.commit()
-            commandBuffer.waitUntilScheduled()
-            drawable.present()
-        } else {
-            commandBuffer.present(drawable)
-            commandBuffer.commit()
-        }
+        CATransaction.commit()
     }
 }
 
 struct DotScopeView: UIViewRepresentable {
     var phase: DotScopePhase
-    var tuning: DotScopeTuning = .hud
-    var drawPlate: Bool = true
+    var tuning: DotScopeTuning
     var demoVoice: Bool = ProcessInfo.processInfo.arguments.contains("--snap-state")
     var loudnessProvider: (() -> Float)? = nil
 
@@ -1732,7 +1570,6 @@ struct DotScopeView: UIViewRepresentable {
         view.isDark = colorScheme == .dark
         view.useDemoVoice = demoVoice
         view.loudnessProvider = loudnessProvider
-        view.drawPlate = drawPlate
         view.phase = phase
         return view
     }
@@ -1743,7 +1580,6 @@ struct DotScopeView: UIViewRepresentable {
         uiView.useDemoVoice = demoVoice
         uiView.loudnessProvider = loudnessProvider
         uiView.updateTuning(tuning)
-        uiView.drawPlate = drawPlate
         uiView.phase = phase
         uiView.scheduleVisibilityRefresh()
     }

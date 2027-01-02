@@ -101,9 +101,11 @@ extension FullKeyboardView {
     /// is let go.
     func syncSmartContext(_ settings: FullKeyboardSettings) {
         let model: KeyboardNeuralLM? = settings.smartContextAutocorrect && TypingLMHardwareGate.isEligible() ? .shared : nil
+        // The process keeps its model across keyboards, so one that opens with the switch already
+        // off lets it go too.
+        if model == nil, KeyboardNeuralLM.shared.status != .unloaded { KeyboardNeuralLM.shared.unload() }
         guard engine.autocorrect.typingLM !== model else { return }
         engine.autocorrect.typingLM = model
-        if model == nil { KeyboardNeuralLM.shared.unload() }
         engine.refreshSuggestions()
     }
 

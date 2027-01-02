@@ -3,12 +3,13 @@ import UIKit
 
 @main
 struct HEXMobileApp: App {
+    @UIApplicationDelegateAdaptor(HexAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
-    @State private var dictation = DictationController.shared
+    @State private var dictation: DictationController
     @State private var openedFromKeyboard = Self.initialOpenedFromKeyboard
     @State private var showSetup = SettingsSnapshotFixture.showsSetupSheet
     @State private var openPage: SettingsPage?
-    @State private var meetings = Self.meetingsController
+    @State private var meetings: MeetingsController
     /// Counts the keyboard's Open Hex taps from the Hex key menu: each one shows Home.
     @State private var homeRequests = 0
 
@@ -29,6 +30,19 @@ struct HEXMobileApp: App {
         MeetingSettings().applyLaunchArguments()
         SettingsSnapshotFixture.applyDefaults()
         #endif
+        #if !HEX_RESEARCH
+        if #available(iOS 27, *), ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            #if DEBUG
+            if !Self.hasDebugSnapshotScene { _ = DiagnosticReports.monitor }
+            #else
+            _ = DiagnosticReports.monitor
+            #endif
+        }
+        #endif
+        // Before the controller's launch reads them: it would start an on-device model's download.
+        CloudDictation.turnOffOnDeviceSpeech()
+        _dictation = State(initialValue: DictationController.shared)
+        _meetings = State(initialValue: Self.meetingsController)
         KeyboardParakeetSettings().forgetUnavailableWithoutReason()
         HexInbox.sweep()
     }
@@ -136,6 +150,10 @@ struct HEXMobileApp: App {
             } else if case .keyboardSettings = request {
                 openedFromKeyboard = false
                 openPage = .keyboard
+            } else if case .smartContextSettings = request {
+                openedFromKeyboard = false
+                showSetup = false
+                openPage = .experiments
             } else if case .home = request {
                 openedFromKeyboard = false
                 showSetup = false
@@ -174,6 +192,10 @@ struct HEXMobileApp: App {
                 TypingLMDownload.shared.startAutomaticallyIfNeeded()
                 // Settings › Labs › 14-language speech model: downloads on Wi-Fi when opted in.
                 CohereNanoDownload.shared.startAutomaticallyIfNeeded()
+                Task {
+                    await HexOwnWake.shared.requestNext()
+                    await KeyboardCheckIn.sendIfDue()
+                }
             }
         }
         #endif

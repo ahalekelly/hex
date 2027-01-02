@@ -74,6 +74,8 @@ nonisolated struct KeyboardCommand: Codable, Equatable, Sendable {
 nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     /// Any cold-start recording handoff older than 10 seconds warms the session instead of surprise-recording.
     static let handoffWindow: TimeInterval = 10.0
+    /// This fork's own scheme, apart from upstream Hex's `hex-dictation`.
+    static let scheme = "akelly-hex"
 
     /// Opens Hex's keyboard setup screen without starting a session.
     case setup
@@ -87,6 +89,9 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     case keyboardSettings
     /// Opens Hex at Home: the Hex key menu's Open Hex.
     case home
+    /// Opens Settings › Labs at Smart context autocorrect, whose row shows its model's download:
+    /// the keyboard's Finish setting up Smart context notice.
+    case smartContextSettings
     case startSession(requestedAt: TimeInterval?)
     case startRecording(
         jobID: String,
@@ -95,7 +100,7 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     )
 
     init?(url: URL) {
-        guard url.scheme == "hex-dictation", url.host == "keyboard" else { return nil }
+        guard url.scheme == Self.scheme, url.host == "keyboard" else { return nil }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let query = components?.queryItems ?? []
 
@@ -120,6 +125,8 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
             self = .keyboardSettings
         case "/home":
             self = .home
+        case "/smart-context":
+            self = .smartContextSettings
         case "/start":
             self = .startSession(requestedAt: requestedAt)
         case "/record":
@@ -137,14 +144,14 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
     /// Opens a page of Hex, starting no session.
     var opensPage: Bool {
         switch self {
-        case .setup, .translationSettings, .pasteSettings, .keyboardSettings, .home: true
+        case .setup, .translationSettings, .pasteSettings, .keyboardSettings, .home, .smartContextSettings: true
         case .startSession, .startRecording: false
         }
     }
 
     var requestedAt: TimeInterval? {
         switch self {
-        case .setup, .translationSettings, .pasteSettings, .keyboardSettings, .home:
+        case .setup, .translationSettings, .pasteSettings, .keyboardSettings, .home, .smartContextSettings:
             nil
         case .startSession(let ts), .startRecording(_, let ts, _):
             ts
@@ -158,7 +165,7 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
 
     var url: URL {
         var components = URLComponents()
-        components.scheme = "hex-dictation"
+        components.scheme = Self.scheme
         components.host = "keyboard"
 
         var items: [URLQueryItem] = []
@@ -177,6 +184,9 @@ nonisolated enum KeyboardLaunchRequest: Equatable, Sendable {
 
         case .home:
             components.path = "/home"
+
+        case .smartContextSettings:
+            components.path = "/smart-context"
 
         case .startSession(let requestedAt):
             components.path = "/start"
@@ -447,6 +457,9 @@ nonisolated enum KeyboardJobWatchdog {
     /// then needs up to a second to resume and open the microphone again; a call or an alarm
     /// outlasts this, and the dictation finishes with what was said, as it always did.
     static let captureInterruption: TimeInterval = 15
+    /// The same without a keyboard on screen: past a notification's tone, someone is playing
+    /// something, and it keeps the audio.
+    static let unattendedInterruption: TimeInterval = 3
 
     /// `lastProgress`: the stage's start, or the capture's last audio. `interruptedSince`: when
     /// the page said its capture was interrupted, nil while it isn't; that wait is never quiet.
@@ -510,7 +523,7 @@ nonisolated enum KeyboardFullAccess: Equatable, Sendable {
 
 @MainActor
 struct KeyboardBridge {
-    nonisolated static let appGroup = "group.anomaly.hex.mobile"
+    nonisolated static let appGroup = "group.akelly.hex.mobile"
     /// Single cached App Group UserDefaults handle across the app and keyboard extension,
     /// avoiding repeated CFPreferences suite setup on hot paths and timer ticks.
     nonisolated(unsafe) static let sharedDefaults: UserDefaults? = UserDefaults(suiteName: appGroup)
